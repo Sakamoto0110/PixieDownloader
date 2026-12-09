@@ -146,6 +146,7 @@ public sealed class SettingsService : IDisposable
         Sub(Current.Advanced);
         Sub(Current.Tools);
         Sub(Current.Plugins);
+        Sub(Current.Updates);
         Current.RecentUrls.CollectionChanged += (_, _) => ScheduleSave();
         Current.Audio.ExcludedMetadataFields.CollectionChanged += (_, _) => ScheduleSave();
         Current.Plugins.DisabledIds.CollectionChanged += (_, _) => ScheduleSave();

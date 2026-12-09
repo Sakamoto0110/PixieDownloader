@@ -16,6 +16,12 @@ Os plugins oficiais têm versão e release próprias, separadas das do app: a ta
 - **Library 1.0.0** — 2026-09-15 — módulo 2 do roadmap: a aba **Biblioteca** cataloga o que já está em disco. Pastas nomeadas apontam pra pastas reais (Adicionar pasta, renomear, remover — nenhum arquivo é tocado) e tudo abaixo delas entra num índice com título, artista, álbum, duração, bitrate e o número de capítulos ID3 — um mix com a tracklist gravada mostra "24 faixas". Busca sem acento por título/artista/álbum/arquivo/pasta, filtro por tipo (áudio, vídeo, outros), ordem (recentes, título, artista, duração, tamanho, pasta), rodapé com contagem, duração e tamanho do que está na tela. Duplo clique ou **Abrir** abre no programa que você escolher em Opções (VLC é a recomendação) ou no padrão do Windows; **Pasta** mostra o arquivo no Explorer. Só áudio e vídeo entram por padrão; "Outras extensões" em Opções acrescenta o que quiser (gif, por exemplo) e a extensão aparece em cada linha. **O que o app baixa entra sozinho**: ao terminar um download, a pasta de saída vira uma pasta do catálogo se nenhuma a contém (dá pra desligar em Opções) e o arquivo aparece na hora. Abrir a aba confere as pastas e sincroniza só o que mudou — as tags são lidas uma vez e relidas só quando o arquivo muda; **Sincronizar** faz a varredura completa. Disco desligado não apaga nada: a pasta fica marcada como não encontrada e o que já estava no catálogo continua listado. Tudo em `data\library\` (`manifest.json` legível, `index.json`).
 - **TrackTracer 1.0.0** — 2026-09-15 — a primeira release própria; o mesmo plugin que saiu junto com o app 1.7.0.
 
+## [1.10.0] — 2026-12-09
+
+### Adicionado
+- **O app se atualiza sozinho.** Na abertura (e em "Verificar atualização"), ele vê se saiu versão nova no GitHub. Se saiu, aparece no topo o número dela (o clique abre as notas) e o botão **Atualizar app**: baixa o zip da sua versão (normal ou portátil), confere o SHA-256 e testa se a versão nova abre antes de trocar qualquer coisa. Pronto o download, o botão vira **Reiniciar** (com a fila parada): o app fecha do jeito normal, com as pendências salvas, e abre já na versão nova. Fechar o app com a atualização baixada também instala, pra próxima abertura. Configurações, plugins, ferramentas e `local\` ficam como estão.
+- Quem está na 1.9.0 ou antes atualiza esta vez à mão; daqui em diante é pelo botão. `updates.checkOnStartup` no `settings.json` desliga a checagem da abertura.
+
 ## [1.9.0] — 2026-12-09
 
 ### Adicionado
