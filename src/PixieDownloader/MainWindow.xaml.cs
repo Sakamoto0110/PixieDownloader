@@ -125,6 +125,7 @@ public partial class MainWindow : Window
 
         _vm.OpenFolderPath = ShellOpen;
         _vm.OpenUrl = ShellOpen;
+        _vm.CloseApp = Close;   // "Reiniciar" (app update) leaves through OnClosing like the X does
     }
 
     // ───── Plugin tabs ─────

@@ -12,6 +12,8 @@ using System.Windows.Shell;
 using System.Windows.Threading;
 using PixieDownloader.Mvvm;
 using PixieDownloader.Plugins;
+using PixieDownloader.Sdk;
+using PixieDownloader.Updates;
 using YtDlpCore;
 
 namespace PixieDownloader.ViewModels;
@@ -23,6 +25,7 @@ public sealed class MainViewModel : ObservableObject, IPluginAppBridge
     private readonly SessionLogger _logger;
     private readonly PluginCatalog _plugins;
     private readonly PluginStore _store;
+    private readonly AppUpdater? _updater;
     private readonly Dispatcher _dispatcher;
 
     private CancellationTokenSource? _analyzeCts;
@@ -35,13 +38,15 @@ public sealed class MainViewModel : ObservableObject, IPluginAppBridge
     private string? _importFolder;       // output subfolder name for the imported list (null = output dir itself)
     private bool _importNumbered;        // imported rows get a "N - " file-name prefix (N = position in the list)
 
-    public MainViewModel(IYtDlpService service, SettingsService settings, SessionLogger logger, PluginCatalog plugins, PluginStore store)
+    /// <param name="updater">Null when this isn't a published exe (<c>dotnet run</c>): no self-update then.</param>
+    public MainViewModel(IYtDlpService service, SettingsService settings, SessionLogger logger, PluginCatalog plugins, PluginStore store, AppUpdater? updater = null)
     {
         _service = service;
         _settings = settings;
         _logger = logger;
         _plugins = plugins;
         _store = store;
+        _updater = updater;
         _dispatcher = Application.Current?.Dispatcher ?? Dispatcher.CurrentDispatcher;
         // Plugins load before the window exists; listening from the start keeps their load lines in the Logs tab,
         // and the Plugins tab rebuilds its rows on every status change (Initialize included).
@@ -71,7 +76,9 @@ public sealed class MainViewModel : ObservableObject, IPluginAppBridge
         DismissNoticeCommand = new RelayCommand(() => StartupNotice = null);
         InstallYtDlpCommand = new AsyncRelayCommand(InstallYtDlpAsync, () => !YtDlp.IsWorking);
         InstallFfmpegCommand = new AsyncRelayCommand(InstallFfmpegAsync, () => !Ffmpeg.IsWorking);
-        CheckUpdateCommand = new AsyncRelayCommand(CheckUpdateAsync);
+        CheckUpdateCommand = new AsyncRelayCommand(CheckAllUpdatesAsync);
+        AppUpdateCommand = new AsyncRelayCommand(RunAppUpdateAsync, CanRunAppUpdate);
+        OpenAppReleaseCommand = new RelayCommand(OpenAppRelease);
         UpdateYtDlpCommand = new AsyncRelayCommand(UpdateYtDlpAsync);
         BrowseOutputDirectoryCommand = new RelayCommand(BrowseOutputDirectory);
         BrowseCookiesFileCommand = new RelayCommand(BrowseCookiesFile);
@@ -155,6 +162,8 @@ public sealed class MainViewModel : ObservableObject, IPluginAppBridge
     public AsyncRelayCommand InstallYtDlpCommand { get; }
     public AsyncRelayCommand InstallFfmpegCommand { get; }
     public AsyncRelayCommand CheckUpdateCommand { get; }
+    public AsyncRelayCommand AppUpdateCommand { get; }
+    public RelayCommand OpenAppReleaseCommand { get; }
     public AsyncRelayCommand UpdateYtDlpCommand { get; }
     public RelayCommand BrowseOutputDirectoryCommand { get; }
     public RelayCommand BrowseCookiesFileCommand { get; }
@@ -1290,6 +1299,10 @@ public sealed class MainViewModel : ObservableObject, IPluginAppBridge
         var freshYtDlp = await EnsureToolsAsync();
         if (Settings.Tools.AutoCheckUpdatesOnStartup && YtDlp.Installed && !freshYtDlp)
             _ = CheckUpdateAsync();
+        if (JustUpdated)
+            StatusText = $"Atualizado para a {AppInfo.VersionLabel}.";
+        if (_updater is not null && Settings.Updates.CheckOnStartup)
+            _ = CheckAppUpdateAsync(quiet: true);
     }
 
     /// <summary>
@@ -1326,6 +1339,7 @@ public sealed class MainViewModel : ObservableObject, IPluginAppBridge
         _autoAnalyzeCts?.Cancel();
         _analyzeCts?.Cancel();
         _gifPreviewCts?.Cancel();
+        _appUpdateCts.Cancel();   // a half-downloaded update is dropped; one already staged goes in at exit (App.OnExit)
 
         // Freeze the debounced saves: the only write from here on is the final snapshot below, taken
         // after the cancellations so it reflects exactly what got cut off.
@@ -2552,6 +2566,184 @@ public sealed class MainViewModel : ObservableObject, IPluginAppBridge
         }
         catch (Exception ex) { StatusText = $"Erro ao atualizar: {ex.Message}"; }
         finally { YtDlp.IsWorking = false; ProgressValue = 0; await RefreshToolsAsync(); }
+    }
+
+    /// <summary>"Verificar atualização": the yt-dlp check as before, then the app's own (when it can update itself).</summary>
+    private async Task CheckAllUpdatesAsync()
+    {
+        await CheckUpdateAsync();
+        if (await CheckAppUpdateAsync(quiet: false) is { } app)
+            StatusText = $"{StatusText} {app}";
+    }
+
+    // ───────────────────────── Atualização do app ─────────────────────────
+    // AppUpdater (Updates/) does the work; this is what the header shows. Available: "Atualizar app" downloads the
+    // release, checks its SHA-256 and the exe's version, and runs it once with --self-test, into .~update\ next to
+    // the exe. Ready: "Reiniciar" (only with the queue stopped) closes the app the normal way — pending queue saved —
+    // and App.OnExit swaps the exe and starts it again. Closing the app while Ready applies it too, without the restart.
+
+    private readonly CancellationTokenSource _appUpdateCts = new();
+    private AppRelease? _appRelease;
+
+    /// <summary>Set by App when this start is the restart after an update.</summary>
+    public bool JustUpdated { get; init; }
+
+    /// <summary>The window's Close(): "Reiniciar" leaves through the same orderly shutdown as the X.</summary>
+    public Action? CloseApp { get; set; }
+
+    private AppUpdateState _appUpdateState;
+    public AppUpdateState AppUpdateState
+    {
+        get => _appUpdateState;
+        private set
+        {
+            if (!SetProperty(ref _appUpdateState, value))
+                return;
+            // The startup check ends with no input event, and WPF only re-asks CanExecute on one: without this the
+            // button showed up disabled until the mouse moved over the window (seen in the live test).
+            AppUpdateCommand.NotifyCanExecuteChanged();
+            OnPropertyChanged(nameof(AppUpdateVisible));
+            OnPropertyChanged(nameof(AppUpdateBadge));
+            OnPropertyChanged(nameof(AppUpdateButtonText));
+            OnPropertyChanged(nameof(AppUpdateToolTip));
+        }
+    }
+
+    private double _appUpdatePercent;
+    public double AppUpdatePercent
+    {
+        get => _appUpdatePercent;
+        private set
+        {
+            if (SetProperty(ref _appUpdatePercent, value))
+                OnPropertyChanged(nameof(AppUpdateButtonText));
+        }
+    }
+
+    public bool AppUpdateVisible => AppUpdateState != AppUpdateState.None;
+
+    public string AppUpdateBadge => _appRelease is null ? "" : "v" + _appRelease.Version;
+
+    public string AppUpdateButtonText => AppUpdateState switch
+    {
+        AppUpdateState.Available => "Atualizar app",
+        AppUpdateState.Downloading => $"Baixando {AppUpdatePercent:0}%",
+        AppUpdateState.Ready => "Reiniciar",
+        _ => "",
+    };
+
+    public string AppUpdateToolTip
+    {
+        get
+        {
+            if (_appRelease is not { } r || _updater is null)
+                return "";
+            return AppUpdateState switch
+            {
+                AppUpdateState.Available =>
+                    $"PixieDownloader v{r.Version} ({(_updater.Flavor == AppFlavor.Portable ? "portátil" : "normal")}): baixa, confere o SHA-256 e testa antes de trocar. Configurações, plugins e ferramentas ficam como estão."
+                    + (Version.TryParse(r.SdkVersion, out var sdk) && sdk.Major != SdkVersion.Current.Major
+                        ? $" A API de plugins muda pra {sdk.Major}.x: os plugins de agora podem não carregar até ganharem versão nova."
+                        : ""),
+                AppUpdateState.Downloading => $"Baixando a v{r.Version}…",
+                AppUpdateState.Ready => $"Fecha o app e abre a v{r.Version} (com a fila parada; a fila pendente volta junto). Fechar o app também instala.",
+                _ => "",
+            };
+        }
+    }
+
+    /// <summary>Looks for a newer release. Returns a line for the status bar, or null (quiet = the startup check, which only shows the badge).</summary>
+    private async Task<string?> CheckAppUpdateAsync(bool quiet)
+    {
+        if (_updater is null)
+            return null;
+        if (AppUpdateState is AppUpdateState.Downloading or AppUpdateState.Ready)
+            return quiet ? null : $"A v{_appRelease!.Version} do app já está {(AppUpdateState == AppUpdateState.Ready ? "baixada" : "baixando")}.";
+        try
+        {
+            var release = await _updater.CheckAsync(_appUpdateCts.Token);
+            if (release is null)
+            {
+                _appRelease = null;
+                AppUpdateState = AppUpdateState.None;
+                return quiet ? null : "O app está atualizado.";
+            }
+            _appRelease = release;
+            AppUpdateState = AppUpdateState.None;   // re-raise the texts for a release that changed under an old badge
+            AppUpdateState = AppUpdateState.Available;
+            LogUpdate(LogLevel.Info, $"PixieDownloader v{release.Version} disponível ({release.Asset})");
+            return quiet ? null : $"PixieDownloader v{release.Version} disponível: \"Atualizar app\" no topo.";
+        }
+        catch (OperationCanceledException)
+        {
+            return null;
+        }
+        catch (Exception ex)
+        {
+            LogUpdate(LogLevel.Warning, $"checar atualização do app: {ex.Message}");
+            return quiet ? null : $"Falha ao checar o app: {ex.Message}";
+        }
+    }
+
+    private bool CanRunAppUpdate() => AppUpdateState switch
+    {
+        AppUpdateState.Available => true,
+        AppUpdateState.Ready => _runs.Count == 0,
+        _ => false,
+    };
+
+    private async Task RunAppUpdateAsync()
+    {
+        if (AppUpdateState == AppUpdateState.Ready)
+        {
+            RestartToUpdate();
+            return;
+        }
+        if (_updater is null || _appRelease is not { } release)
+            return;
+
+        AppUpdatePercent = 0;
+        AppUpdateState = AppUpdateState.Downloading;
+        try
+        {
+            var progress = new Progress<double>(v => AppUpdatePercent = v);
+            await _updater.DownloadAsync(release, progress, _appUpdateCts.Token);
+            AppUpdateState = AppUpdateState.Ready;
+            LogUpdate(LogLevel.Info, $"v{release.Version} baixada, conferida e testada; entra ao reiniciar ou ao fechar o app");
+            StatusText = $"A v{release.Version} está pronta: Reiniciar, ou ela entra quando você fechar o app.";
+        }
+        catch (OperationCanceledException)
+        {
+            AppUpdateState = AppUpdateState.Available;
+        }
+        catch (Exception ex)
+        {
+            AppUpdateState = AppUpdateState.Available;
+            LogUpdate(LogLevel.Error, $"atualizar para a v{release.Version}: {ex.Message}");
+            StatusText = $"Não deu pra atualizar o app: {ex.Message}";
+        }
+    }
+
+    private void RestartToUpdate()
+    {
+        if (_updater?.StagedFolder is null || _runs.Count > 0)
+            return;
+        _updater.RestartAfterExit = true;
+        CloseApp?.Invoke();
+    }
+
+    private void OpenAppRelease()
+    {
+        if (_updater is not null && _appRelease is { } r)
+            OpenUrl?.Invoke(_updater.ReleasePage(r.Version).AbsoluteUri);
+    }
+
+    // The Logs tab and the session log, under "Update".
+    private void LogUpdate(LogLevel level, string message)
+    {
+        var entry = LogEntry.Now(level, "Update", message);
+        _logger.Log(entry);
+        OnLogEmitted(this, entry);
     }
 
     // ═════════════════════════ Pickers / open ═════════════════════════

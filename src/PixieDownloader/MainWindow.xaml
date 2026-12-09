@@ -70,6 +70,19 @@
 
                 <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center"
                             shell:WindowChrome.IsHitTestVisibleInChrome="True">
+                    <!-- The app's own update (AppUpdater): the version as a badge that opens the release notes, then
+                         one button whose label follows the state — Atualizar app / Baixando N% / Reiniciar. -->
+                    <StackPanel Orientation="Horizontal" Margin="0,0,12,0"
+                                Visibility="{Binding AppUpdateVisible, Converter={StaticResource BoolToVis}}">
+                        <Button Style="{StaticResource GhostButton}" Padding="8,3" Margin="0,0,6,0" VerticalAlignment="Center"
+                                Command="{Binding OpenAppReleaseCommand}" ToolTip="Notas da versão (abre no navegador)">
+                            <TextBlock Text="{Binding AppUpdateBadge}" Foreground="{StaticResource Brush.Accent.Primary}"
+                                       FontSize="12" FontWeight="SemiBold"/>
+                        </Button>
+                        <Button Content="{Binding AppUpdateButtonText}" Padding="10,5" MinWidth="110"
+                                Command="{Binding AppUpdateCommand}" ToolTip="{Binding AppUpdateToolTip}"
+                                ToolTipService.ShowOnDisabled="True"/>
+                    </StackPanel>
                     <Border Background="{StaticResource Brush.Warning}" CornerRadius="6" Padding="8,3" Margin="0,0,8,0"
                             VerticalAlignment="Center" Visibility="{Binding UpdateAvailable, Converter={StaticResource BoolToVis}}">
                         <TextBlock Text="Atualizar" Foreground="#1A1A1A" FontSize="12" FontWeight="SemiBold"/>

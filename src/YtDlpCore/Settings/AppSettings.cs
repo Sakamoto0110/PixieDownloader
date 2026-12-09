@@ -28,7 +28,24 @@ public sealed class AppSettings : ObservableObject
     public AdvancedSettings Advanced { get; init; } = new();
     public ToolSettings Tools { get; init; } = new();
     public PluginSettings Plugins { get; init; } = new();
+    public UpdateSettings Updates { get; init; } = new();
     public ObservableCollection<RecentUrl> RecentUrls { get; init; } = [];
+}
+
+/// <summary>The app updating itself (AppUpdater, in the app): when to look, and where.</summary>
+public sealed class UpdateSettings : ObservableObject
+{
+    private bool _checkOnStartup = true;
+    /// <summary>Look for a newer release once at startup (quietly: offline says nothing). "Verificar atualização" always looks.</summary>
+    public bool CheckOnStartup { get => _checkOnStartup; set => SetProperty(ref _checkOnStartup, value); }
+
+    private string? _releasesUrl;
+    /// <summary>
+    /// The repository's <c>…/releases</c> address; null or blank = PixieDownloader's own. Read as
+    /// <c>latest/download/SHA256SUMS.txt</c> and <c>download/vX.Y.Z/&lt;zip&gt;</c>, so a stand-in with the same
+    /// layout works too (that's how the updater is tested end to end).
+    /// </summary>
+    public string? ReleasesUrl { get => _releasesUrl; set => SetProperty(ref _releasesUrl, value); }
 }
 
 /// <summary>
