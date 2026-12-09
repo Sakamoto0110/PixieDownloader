@@ -14,7 +14,11 @@ o plugin só por estes tipos:
   do próprio plugin e o registro de capacidades. Desde a API 1.1: os eventos
   `AnalysisCompleted` (toda análise que o usuário fez) e `DownloadCompleted`
   (arquivo final entregue), e `RequireAnalysisComments()` pra análise trazer os
-  comentários enquanto o plugin quiser.
+  comentários enquanto o plugin quiser. Desde a API 1.2: `AnalysisFailed` e
+  `DownloadFailed` (com a linha de erro do yt-dlp), `Network` / `SetNetwork`
+  (cookies, User-Agent e imitação de navegador que toda chamada do yt-dlp leva —
+  as opções avançadas do usuário) e `RetryFailed(url)` (o "Tentar de novo" de
+  tudo que falhou naquele site).
 - `IUiContribution` — implemente na mesma classe se o plugin tem uma aba.
 - `PluginManifest` — o `plugin.json` tipado.
 
@@ -36,7 +40,7 @@ plugin** — `ExcludeAssets="runtime"` cuida disso:
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="PixieDownloader.Sdk" Version="1.1.0" ExcludeAssets="runtime" />
+    <PackageReference Include="PixieDownloader.Sdk" Version="1.2.0" ExcludeAssets="runtime" />
   </ItemGroup>
 </Project>
 ```
@@ -82,7 +86,7 @@ solto vai sempre pela convenção.)
   "id": "hello",
   "name": "Hello",
   "version": "0.1.0",
-  "apiVersion": "1.1",
+  "apiVersion": "1.2",
   "assemblyFile": "Pixie.Hello.dll",
   "entryType": "Pixie.Hello.HelloPlugin",
   "dependsOn": []

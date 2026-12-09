@@ -27,6 +27,8 @@ FolderProfile*.pubxml
 /logs/
 /plugins/
 /data/
+# local\cookies.txt and the verification window's browser profile (plugin Clearance): a session, never the repo's.
+/local/
 settings.json
 settings.json.bak
 

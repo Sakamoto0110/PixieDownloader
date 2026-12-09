@@ -16,7 +16,7 @@ using YtDlpCore;
 
 namespace PixieDownloader.ViewModels;
 
-public sealed class MainViewModel : ObservableObject
+public sealed class MainViewModel : ObservableObject, IPluginAppBridge
 {
     private readonly IYtDlpService _service;
     private readonly SettingsService _settings;
@@ -30,7 +30,8 @@ public sealed class MainViewModel : ObservableObject
     private CancellationTokenSource? _gifPreviewCts;
     private string? _currentPlaylistUrl;
     private string? _lastAnalyzedUrl;
-    private bool _isImportedList;        // true when the list came from an imported .txt / pasted links (each row is a distinct URL)
+    private string? _failedAnalysisUrl;  // the URL whose analysis just failed (null after a success) — what a plugin's RetryFailed can rerun
+    private bool _isImportedList;       // true when the list came from an imported .txt / pasted links (each row is a distinct URL)
     private string? _importFolder;       // output subfolder name for the imported list (null = output dir itself)
     private bool _importNumbered;        // imported rows get a "N - " file-name prefix (N = position in the list)
 
@@ -222,6 +223,31 @@ public sealed class MainViewModel : ObservableObject
     public AppSettings Settings => _settings.Current;
     public string[] BitrateOptions { get; } = ["128k", "192k", "320k"];
     public LogLevel[] LogLevelOptions { get; } = [LogLevel.Debug, LogLevel.Info, LogLevel.Warning, LogLevel.Error];
+
+    // "Imitar navegador" (--impersonate): off, or the browser family the cookies came from. yt-dlp picks the newest
+    // target of that family its curl_cffi has. A target written by hand in settings.json ("chrome-131") is listed as is.
+    private static readonly OutputChoice<string?>[] KnownImpersonateOptions =
+    [
+        new("Desligado", null, "A conexão normal do yt-dlp"),
+        new("Chrome", "chrome", "Conexão com cara de Chrome"),
+        new("Firefox", "firefox", "Conexão com cara de Firefox"),
+        new("Edge", "edge", "Conexão com cara de Edge"),
+        new("Safari", "safari", "Conexão com cara de Safari"),
+    ];
+
+    public IReadOnlyList<OutputChoice<string?>> ImpersonateOptions
+        => FindImpersonateOption(KnownImpersonateOptions) is not null
+            ? KnownImpersonateOptions
+            : [.. KnownImpersonateOptions, new(Settings.Advanced.Impersonate!, Settings.Advanced.Impersonate, "Alvo escrito no settings.json")];
+
+    public OutputChoice<string?> SelectedImpersonate
+    {
+        get => FindImpersonateOption(ImpersonateOptions)!;
+        set { if (value is not null) Settings.Advanced.Impersonate = value.Value; }
+    }
+
+    private OutputChoice<string?>? FindImpersonateOption(IEnumerable<OutputChoice<string?>> options)
+        => options.FirstOrDefault(o => string.Equals(o.Value, Settings.Advanced.Impersonate, StringComparison.OrdinalIgnoreCase));
 
     // ───────────────────────── Saída: pasta + layout ─────────────────────────
     // "Subpasta" and "Nome" are two independent choices, or "Personalizar" takes a hand-written yt-dlp template;
@@ -772,7 +798,7 @@ public sealed class MainViewModel : ObservableObject
                 StartTime: TimeSpan.FromSeconds(TrimStartSeconds),
                 EndTime: TimeSpan.FromSeconds(end));
             var previewAudio = new AudioOptions(EmbedThumbnail: false, EmbedMetadata: false);
-            var previewAdvanced = new AdvancedOptions(Settings.Advanced.Retries, Settings.Advanced.TimeoutSeconds, null, Settings.Advanced.CookiesFilePath);
+            var previewAdvanced = new AdvancedOptions(Settings.Advanced.Retries, Settings.Advanced.TimeoutSeconds);
             var req = new DownloadRequest(v.WebpageUrl, dir, "preview.%(ext)s", previewAudio, previewAdvanced) { Video = previewVideo };
 
             var result = await _service.DownloadAsync(req, null, _gifPreviewCts.Token);
@@ -1351,6 +1377,7 @@ public sealed class MainViewModel : ObservableObject
             ApplyUrlInfo(info);
             _settings.AddRecentUrl(url, TitleOf(info));
             StatusText = "Pronto";
+            _failedAnalysisUrl = null;
             _plugins.RaiseAnalysisCompleted(url, info);
         }
         catch (OperationCanceledException)
@@ -1363,6 +1390,8 @@ public sealed class MainViewModel : ObservableObject
         {
             StatusText = $"Erro: {ex.Message}";
             _lastAnalyzedUrl = null;   // a retype/Enter retries instead of being swallowed as "already analysed"
+            _failedAnalysisUrl = url;
+            _plugins.RaiseAnalysisFailed(url, ex.Message);
         }
         finally
         {
@@ -1535,11 +1564,12 @@ public sealed class MainViewModel : ObservableObject
         => new(Settings.Audio.Bitrate, Settings.Audio.EmbedThumbnail, Settings.Audio.EmbedMetadata,
                Settings.Audio.EmbedMetadata ? Settings.Audio.ExcludedMetadataFields.ToArray() : null);
 
+    // No cookies here: cookies, User-Agent and impersonation live on the service (YtDlpService.Network, kept in
+    // step with the settings by App.xaml.cs), so the analysis gets them too and a queued job uses what's set when it starts.
     private AdvancedOptions BuildAdvancedOptions()
         => new(Settings.Advanced.Retries,
                Settings.Advanced.TimeoutSeconds,
-               Settings.Advanced.MaxDurationMinutes is { } md ? TimeSpan.FromMinutes(md) : null,
-               Settings.Advanced.CookiesFilePath);
+               Settings.Advanced.MaxDurationMinutes is { } md ? TimeSpan.FromMinutes(md) : null);
 
     /// <summary>The video options for a list item: no GIF/trim — those only ever apply to a single video.</summary>
     private VideoOptions BuildListVideoOptions()
@@ -1806,6 +1836,7 @@ public sealed class MainViewModel : ObservableObject
                     job.MarkFailed(result.ErrorMessage);
                     job.Partner?.MarkCancelled("Não executado (o download falhou)");
                 }
+                _plugins.RaiseDownloadFailed(job.Request, result);
             }
         }
         catch (OperationCanceledException)
@@ -1824,6 +1855,7 @@ public sealed class MainViewModel : ObservableObject
                 job.MarkFailed(ex.Message);
                 job.Partner?.MarkCancelled("Não executado (o download falhou)");
             }
+            _plugins.RaiseDownloadFailed(job.Request, new DownloadResult(job.Request.Url, false, null, ex.Message, TimeSpan.Zero));
         }
         finally
         {
@@ -2068,6 +2100,41 @@ public sealed class MainViewModel : ObservableObject
             row.ResetForRetry();
         StartQueue();
         StatusText = $"Tentando de novo: {job.Title}";
+    }
+
+    // ───────────────────────── Plugins: o que eles pedem ao app (API 1.2) ─────────────────────────
+    // PluginCatalog.App is this view model (App.xaml.cs); PluginHost brings every call to the UI thread.
+
+    NetworkOptions IPluginAppBridge.Network => Settings.Advanced.ToNetworkOptions();
+
+    // The same three fields as the advanced options: the panel shows the change, the settings save it, and
+    // App.xaml.cs hands it to the service.
+    void IPluginAppBridge.SetNetwork(NetworkOptions options)
+    {
+        Settings.Advanced.CookiesFilePath = string.IsNullOrWhiteSpace(options.CookiesFile) ? null : options.CookiesFile;
+        Settings.Advanced.UserAgent = options.UserAgent;
+        Settings.Advanced.Impersonate = options.Impersonate;
+    }
+
+    int IPluginAppBridge.RetryFailed(string url)
+    {
+        // One RetryJob per request: it resets both rows, whichever of them failed (a failed processing included).
+        var failed = Jobs.Where(j => j.Status == JobStatus.Failed && !j.IsRequestActive && SiteMatch.SameSite(j.Url, url))
+                         .GroupBy(j => j.RequestId)
+                         .Select(g => g.First())
+                         .ToList();
+        foreach (var job in failed)
+            RetryJob(job);
+
+        var count = failed.Count;
+        // The analysis only when the box still holds the URL that failed — never one the user has moved on from.
+        if (_failedAnalysisUrl is { } failedUrl && SiteMatch.SameSite(failedUrl, url)
+            && string.Equals(failedUrl, Url.Trim(), StringComparison.OrdinalIgnoreCase) && AnalyzeCommand.CanExecute(null))
+        {
+            AnalyzeCommand.Execute(null);
+            count++;
+        }
+        return count;
     }
 
     /// <summary>
@@ -2599,6 +2666,8 @@ public sealed class MainViewModel : ObservableObject
             OnPropertyChanged(nameof(MaxDurationText));
         if (e.PropertyName == nameof(AdvancedSettings.CookiesFilePath))
             OnPropertyChanged(nameof(Settings));
+        if (e.PropertyName == nameof(AdvancedSettings.Impersonate))
+            OnPropertyChanged(nameof(SelectedImpersonate));
     }
 
     private void OnAudioSettingsChanged(object? sender, PropertyChangedEventArgs e)

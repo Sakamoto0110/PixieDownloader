@@ -557,6 +557,25 @@ public sealed class PluginCatalog
             plugin.Host?.RaiseDownloadCompleted(e);
     }
 
+    // ───── API 1.2: failures, and what plugins may ask of the app ─────
+
+    /// <summary>The app behind <see cref="IPluginHost.Network"/>, <c>SetNetwork</c> and <c>RetryFailed</c>; null = nothing to read or retry.</summary>
+    public IPluginAppBridge? App { get; set; }
+
+    public void RaiseAnalysisFailed(string url, string message)
+    {
+        var e = new AnalysisFailedEventArgs(url, message);
+        foreach (var plugin in _plugins.Where(p => p.Status == PluginStatus.Loaded).ToList())
+            plugin.Host?.RaiseAnalysisFailed(e);
+    }
+
+    public void RaiseDownloadFailed(DownloadRequest request, DownloadResult result)
+    {
+        var e = new DownloadFailedEventArgs(request, result);
+        foreach (var plugin in _plugins.Where(p => p.Status == PluginStatus.Loaded).ToList())
+            plugin.Host?.RaiseDownloadFailed(e);
+    }
+
     // ───── Helpers ─────
 
     public InstalledPlugin? Find(string id) =>

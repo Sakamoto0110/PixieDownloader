@@ -47,6 +47,7 @@ if (-not $OutDir) { $OutDir = Join-Path $repo 'bin\release' }
 $plugins = @{
     'tracktracer' = @{ Proj = 'src\Plugins\Pixie.TrackTracer\Pixie.TrackTracer.csproj'; Dll = 'Pixie.TrackTracer.dll'; Tests = 'tests\Pixie.TrackTracer.Tests\Pixie.TrackTracer.Tests.csproj' }
     'library'     = @{ Proj = 'src\Plugins\Pixie.Library\Pixie.Library.csproj';         Dll = 'Pixie.Library.dll';     Tests = 'tests\Pixie.Library.Tests\Pixie.Library.Tests.csproj' }
+    'clearance'   = @{ Proj = 'src\Plugins\Pixie.Clearance\Pixie.Clearance.csproj';     Dll = 'Pixie.Clearance.dll';   Tests = 'tests\Pixie.Clearance.Tests\Pixie.Clearance.Tests.csproj' }
 }
 
 function Step([string]$text) { Write-Host "== $text ==" -ForegroundColor Cyan }
@@ -98,7 +99,13 @@ $stage   = Join-Path $OutDir "stage-plugin-$Id"
 $pkg     = Join-Path $stage $Id
 if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
 New-Item -ItemType Directory -Force $pkg | Out-Null
-Get-ChildItem $out -File | Where-Object { $_.Extension -ne '.pdb' } | Copy-Item -Destination $pkg
+# Recursivo, com as subpastas: um plugin pode trazer DLL nativa em runtimes\<rid>\native\ (o WebView2Loader.dll do
+# Clearance), que o .deps.json dele aponta por esse caminho.
+Get-ChildItem $out -File -Recurse | Where-Object { $_.Extension -ne '.pdb' } | ForEach-Object {
+    $dest = Join-Path $pkg $_.FullName.Substring($out.Length).TrimStart('\')
+    New-Item -ItemType Directory -Force (Split-Path -Parent $dest) | Out-Null
+    Copy-Item $_.FullName -Destination $dest
+}
 if (Test-Path $zipPath) { Remove-Item $zipPath -Force }
 [System.IO.Compression.ZipFile]::CreateFromDirectory($stage, $zipPath, [System.IO.Compression.CompressionLevel]::Optimal, $false)
 Remove-Item $stage -Recurse -Force

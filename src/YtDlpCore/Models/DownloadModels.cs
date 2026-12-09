@@ -87,6 +87,11 @@ public record VideoOptions(
         => DownloadVideo && (ExtractGif || Math.Abs(Math.Clamp(Speed, 0.1, 8.0) - 1.0) > 0.001 || (ExtractAudioSeparate && !IncludeAudio));
 }
 
+/// <summary>
+/// Per-download yt-dlp options. <see cref="CookiesFile"/>, when set, replaces the service's cookies for this
+/// download only; the app leaves it null and sets cookies, User-Agent and impersonation once, on
+/// <see cref="YtDlpService.Network"/>, so the analysis gets them too.
+/// </summary>
 public record AdvancedOptions(
     int Retries = 10,
     int TimeoutSeconds = 60,

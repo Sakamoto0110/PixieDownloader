@@ -77,11 +77,51 @@ internal sealed class PluginHost : IPluginHost
         return new CommentRequest(this);
     }
 
+    // ───── Since API 1.2 ─────
+
+    public event EventHandler<AnalysisFailedEventArgs>? AnalysisFailed;
+
+    public event EventHandler<DownloadFailedEventArgs>? DownloadFailed;
+
+    // Without an app behind the catalog (the host tests), there is nothing to read or retry: no options, nothing restarted.
+    public NetworkOptions Network => OnUiThread(() => _catalog.App?.Network ?? NetworkOptions.None);
+
+    public void SetNetwork(NetworkOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        if (IsShutDown)
+            return;   // a disabled plugin finishing some work late must not rewrite the user's settings
+        OnUiThread(() =>
+        {
+            _catalog.App?.SetNetwork(options);
+            return 0;
+        });
+        Log(LogLevel.Info, "trocou cookies/User-Agent/imitação nas opções avançadas");
+    }
+
+    public int RetryFailed(string url)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(url);
+        return IsShutDown ? 0 : OnUiThread(() => _catalog.App?.RetryFailed(url) ?? 0);
+    }
+
+    // The contract says "on the UI thread"; a plugin that forgets still must not touch the settings from a pool
+    // thread. No dispatcher (the host tests) = run here.
+    private static T OnUiThread<T>(Func<T> work)
+    {
+        var dispatcher = System.Windows.Application.Current?.Dispatcher;
+        return dispatcher is null || dispatcher.CheckAccess() ? work() : dispatcher.Invoke(work);
+    }
+
     // The catalog fans these out to every loaded plugin; a handler that throws is logged under the plugin's
     // id and never reaches the others (or the host).
     internal void RaiseAnalysisCompleted(AnalysisCompletedEventArgs e) => Raise(AnalysisCompleted, e, "AnalysisCompleted");
 
     internal void RaiseDownloadCompleted(DownloadCompletedEventArgs e) => Raise(DownloadCompleted, e, "DownloadCompleted");
+
+    internal void RaiseAnalysisFailed(AnalysisFailedEventArgs e) => Raise(AnalysisFailed, e, "AnalysisFailed");
+
+    internal void RaiseDownloadFailed(DownloadFailedEventArgs e) => Raise(DownloadFailed, e, "DownloadFailed");
 
     // Handlers run on the UI thread, by contract, and are expected to hand real work to a task. One that
     // doesn't freezes the whole app for as long as it takes — so it gets named in the logs.
@@ -123,6 +163,8 @@ internal sealed class PluginHost : IPluginHost
         _catalog.Capabilities.RemoveAll(this);
         AnalysisCompleted = null;
         DownloadCompleted = null;
+        AnalysisFailed = null;
+        DownloadFailed = null;
         Volatile.Write(ref _commentRequests, 0);
     }
 

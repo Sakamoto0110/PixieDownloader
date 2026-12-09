@@ -65,4 +65,38 @@ public interface IPluginHost
     /// stop asking; the host drops it on its own when the plugin is disabled.
     /// </summary>
     IDisposable RequireAnalysisComments();
+
+    // ───── Since API 1.2 ─────
+
+    /// <summary>
+    /// Raised on the UI thread when an analysis the user ran failed — not when it was cancelled. Same rules as
+    /// <see cref="AnalysisCompleted"/>: return fast.
+    /// </summary>
+    event EventHandler<AnalysisFailedEventArgs>? AnalysisFailed;
+
+    /// <summary>
+    /// Raised on the UI thread when a download job failed, with the error the queue shows on its row — not when
+    /// it was cancelled. Same rules as <see cref="DownloadCompleted"/>: return fast.
+    /// </summary>
+    event EventHandler<DownloadFailedEventArgs>? DownloadFailed;
+
+    /// <summary>
+    /// The cookies file, User-Agent and browser impersonation every yt-dlp call carries right now — analyses and
+    /// downloads alike, the plugins' own analyses included. They are the user's "Opções avançadas".
+    /// </summary>
+    NetworkOptions Network { get; }
+
+    /// <summary>
+    /// Replaces <see cref="Network"/>: the advanced options show the new values and keep them, and the next yt-dlp
+    /// call uses them (one already running finishes with what it started with). Call it on the UI thread.
+    /// </summary>
+    void SetNetwork(NetworkOptions options);
+
+    /// <summary>
+    /// Runs again what failed on the site of <paramref name="url"/> (the same host, <c>www.</c> or not, or a
+    /// subdomain of it): the analysis in the Baixar tab, if its URL is on that site and it failed, and every
+    /// download in the queue that failed there — the same as the user pressing "Tentar de novo" on each. Returns
+    /// how many it restarted; 0 is normal. Call it on the UI thread.
+    /// </summary>
+    int RetryFailed(string url);
 }

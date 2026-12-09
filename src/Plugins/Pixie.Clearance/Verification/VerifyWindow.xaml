@@ -1,0 +1,46 @@
+<Window x:Class="Pixie.Clearance.Verification.VerifyWindow"
+        x:ClassModifier="internal"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Verificação" Width="480" SizeToContent="Height" ResizeMode="NoResize"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
+        Background="{DynamicResource Brush.Bg.Base}" Foreground="{DynamicResource Brush.Text.Primary}"
+        FontFamily="{DynamicResource Font.Family}" FontSize="{DynamicResource Font.Body}">
+    <!-- Two states in one window: the prompt (small, what happened and the two choices), then the site itself
+         (WebView2, created in code — never named in XAML, so nothing here has to resolve its assembly). Host styles
+         by DynamicResource: the window is the plugin's, the theme is the app's. -->
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+        </Grid.RowDefinitions>
+
+        <StackPanel x:Name="PromptPanel" Margin="20,18,20,18">
+            <TextBlock Text="Verificação" Style="{DynamicResource SectionTitle}"/>
+            <TextBlock x:Name="PromptText" TextWrapping="Wrap" Margin="0,8,0,0"/>
+            <TextBlock x:Name="PromptHint" Style="{DynamicResource Hint}" TextWrapping="Wrap" Margin="0,8,0,0"/>
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,16,0,0">
+                <Button Content="Agora não" Style="{DynamicResource GhostButton}" IsCancel="True" Click="OnNotNow"
+                        ToolTip="Não pergunta mais sobre este site até fechar o app"/>
+                <Button Content="Verificar no site" Margin="8,0,0,0" IsDefault="True" Click="OnVerify"
+                        ToolTip="Abre o site aqui pra você passar na verificação"/>
+            </StackPanel>
+        </StackPanel>
+
+        <DockPanel x:Name="BrowserBar" Visibility="Collapsed" Margin="14,10,14,10">
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,0,0">
+                <Button Content="Cancelar" Style="{DynamicResource GhostButton}" Click="OnCancel"
+                        ToolTip="Fecha sem guardar nada"/>
+                <Button x:Name="DoneButton" Content="Pronto" Margin="8,0,0,0" IsEnabled="False" Click="OnDone"
+                        ToolTip="Guarda os cookies do site agora e tenta de novo o que tinha falhado"/>
+            </StackPanel>
+            <StackPanel VerticalAlignment="Center">
+                <TextBlock x:Name="BrowserSite" FontWeight="SemiBold"/>
+                <TextBlock x:Name="BrowserStatus" Style="{DynamicResource Hint}" TextWrapping="Wrap" Margin="0,2,0,0"/>
+            </StackPanel>
+        </DockPanel>
+
+        <Border x:Name="BrowserHost" Grid.Row="1" Visibility="Collapsed"
+                BorderBrush="{DynamicResource Brush.Border.Subtle}" BorderThickness="0,1,0,0"/>
+    </Grid>
+</Window>

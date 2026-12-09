@@ -223,6 +223,22 @@
                         <Button Grid.Column="2" Content="Limpar" Style="{StaticResource GhostButton}" Margin="6,0,0,0"
                                 Command="{Binding ClearCookiesCommand}"/>
                     </Grid>
+
+                    <!-- Com os cookies, o que um site atrás do Cloudflare confere: valem na análise e no download -->
+                    <TextBlock Text="User-Agent" Style="{StaticResource Label}" Margin="0,14,0,0"/>
+                    <TextBox Text="{Binding Settings.Advanced.UserAgent, UpdateSourceTrigger=LostFocus}" VerticalContentAlignment="Center"
+                             ToolTip="O do navegador de onde saíram os cookies: o cf_clearance do Cloudflare só vale com ele.&#x0a;No navegador: F12 › Console › navigator.userAgent. Vazio = o do yt-dlp."/>
+
+                    <TextBlock Text="Imitar navegador" Style="{StaticResource Label}" Margin="0,14,0,0"/>
+                    <ComboBox ItemsSource="{Binding ImpersonateOptions}"
+                              SelectedItem="{Binding SelectedImpersonate, Mode=TwoWay}"
+                              ToolTip="A conexão passa a parecer a de um navegador (--impersonate), pra site que barra o yt-dlp mesmo com cookies.&#x0a;Use o mesmo navegador dos cookies. Pode deixar o download mais lento.">
+                        <ComboBox.ItemTemplate>
+                            <DataTemplate>
+                                <TextBlock Text="{Binding Label}" ToolTip="{Binding ToolTip}"/>
+                            </DataTemplate>
+                        </ComboBox.ItemTemplate>
+                    </ComboBox>
                 </StackPanel>
 
                 <!-- Right column -->
