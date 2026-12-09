@@ -18,11 +18,16 @@ public sealed class LibraryScannerTests : IDisposable
         return ScanPlan.Build(Items.Snapshot(data), _tree.Root);
     }
 
+    // The tree is settled first (TempTree.Settle): what these tests measure is the logical change, not a stamp the runner's
+    // temp drive publishes late — the scan's own listing could otherwise publish it right after the scan recorded the old one.
     private ScanResult Scan(IndexData? previous = null, bool full = false, IEnumerable<string>? extras = null,
         IEnumerable<string>? priority = null, ScanPlan? plan = null, IProgress<ScanProgress>? progress = null, Func<string, FileIdentityInfo>? identity = null)
-        => LibraryScanner.Scan(
+    {
+        _tree.Settle();
+        return LibraryScanner.Scan(
             new ScanRequest(plan ?? PlanFor(extras), previous ?? new IndexData(), full, (priority ?? []).ToArray(), _tags.Read, identity ?? _identity.Get),
             progress, CancellationToken.None);
+    }
 
     private static string[] Names(IndexData index) => index.Entries.Select(e => e.Name).OrderBy(n => n, StringComparer.Ordinal).ToArray();
 

@@ -71,7 +71,9 @@ Run 'dotnet build'   { dotnet build $sln -c Release --no-restore --nologo -v q }
 if ($SkipTests) { Write-Host 'testes pulados (-SkipTests)' }
 else {
     Step '1/4 testes'
-    Run 'dotnet test' { dotnet test $sln -c Release --no-build --nologo -v q }   # todos os projetos de teste da solução, plugins inclusive
+    # Todos os projetos de teste da solução, plugins inclusive. O logger é pra uma falha no runner dizer qual asserção
+    # quebrou, não só qual teste (a 1.10.0 caiu num teste da Library e o log não tinha a mensagem); o release-plugin.ps1 já fazia assim.
+    Run 'dotnet test' { dotnet test $sln -c Release --no-build --nologo -v q --logger 'console;verbosity=normal' }
 }
 
 # ───── 2. publish (um .exe por sabor, via os profiles versionados do projeto) ─────
