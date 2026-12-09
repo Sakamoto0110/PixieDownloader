@@ -1,0 +1,51 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Clearance: when an analysis or a download fails because the site wants a browser (Cloudflare's "sou humano", -->
+  <!-- a login), it says so and opens the site in a window of its own — WebView2, the Edge that ships with Windows. -->
+  <!-- Once the user is through (the cf_clearance cookie shows up, or "Pronto"), it writes that site's cookies into -->
+  <!-- local\cookies.txt next to the exe, hands the window's User-Agent to the advanced options (API 1.2, -->
+  <!-- IPluginHost.SetNetwork) and asks the app to retry what failed there. Installed as plugins/clearance/; -->
+  <!-- released on its own (tag clearance-vX.Y.Z -> the repository's `plugins` release). -->
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>Pixie.Clearance</RootNamespace>
+    <!-- No plugin.json: id (folder), name, version, apiVersion and the entry class come from the assembly's metadata. -->
+    <Version>1.0.0</Version>
+    <AssemblyTitle>Clearance</AssemblyTitle>
+    <Description>Quando um site barra o yt-dlp pedindo verificação (o "sou humano" do Cloudflare, ou um login), avisa e abre o site numa janela; você passa na verificação e ele guarda os cookies em local\cookies.txt, passa o User-Agent da janela pras opções avançadas e tenta de novo o que tinha falhado.</Description>
+    <EnableDynamicLoading>true</EnableDynamicLoading>
+    <!-- The WebView2 SDK's IntelliSense XMLs (~800 KB) are for whoever writes code against it, not for the plugin folder. -->
+    <AllowedReferenceRelatedFileExtensions>.pdb</AllowedReferenceRelatedFileExtensions>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Shared with the host, never copied here (PluginLoadContext resolves both from the default context). -->
+    <ProjectReference Include="..\..\PixieDownloader.Sdk\PixieDownloader.Sdk.csproj" Private="false" ExcludeAssets="runtime" />
+    <ProjectReference Include="..\..\YtDlpCore\YtDlpCore.csproj" Private="false" ExcludeAssets="runtime" />
+    <!-- The plugin's own dependency, landing next to it and resolved from there: the WebView2 SDK (BSD-3-Clause, -->
+    <!-- notice in THIRD-PARTY.txt). Managed Core/Wpf DLLs plus WebView2Loader.dll per architecture under -->
+    <!-- runtimes\; the browser itself is the WebView2 Runtime that comes with Windows 11 (and Edge on Windows 10). -->
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4370.26" />
+    <None Include="THIRD-PARTY.txt" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <!-- The tests drive the detector, the cookie file and the prompt gate (internal) directly. -->
+  <ItemGroup>
+    <InternalsVisibleTo Include="Pixie.Clearance.Tests" />
+  </ItemGroup>
+
+  <!-- Dev convenience: mirror the build into the app's output as plugins/clearance/, so `dotnet run` has it. -->
+  <!-- Recursive: WebView2Loader.dll lives under runtimes\<rid>\native\. -->
+  <Target Name="CopyToAppPlugins" AfterTargets="Build">
+    <ItemGroup>
+      <_ClearanceOutput Include="$(TargetDir)**\*" />
+    </ItemGroup>
+    <Copy SourceFiles="@(_ClearanceOutput)"
+          DestinationFolder="$(MSBuildThisFileDirectory)..\..\PixieDownloader\bin\$(Configuration)\net10.0-windows\plugins\clearance\%(RecursiveDir)"
+          SkipUnchangedFiles="true" />
+  </Target>
+
+</Project>

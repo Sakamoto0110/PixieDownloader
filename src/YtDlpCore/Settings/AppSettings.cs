@@ -225,6 +225,15 @@ public sealed class AdvancedSettings : ObservableObject
 
     private string? _cookiesFilePath;
     public string? CookiesFilePath { get => _cookiesFilePath; set => SetProperty(ref _cookiesFilePath, value); }
+
+    private string? _userAgent;           // null = o do yt-dlp; o do navegador de onde saíram os cookies, pro Cloudflare
+    public string? UserAgent { get => _userAgent; set => SetProperty(ref _userAgent, NetworkOptions.CleanUserAgent(value)); }
+
+    private string? _impersonate;         // null = desligado; "chrome", "firefox", "edge", "safari" (ou um alvo do --list-impersonate-targets)
+    public string? Impersonate { get => _impersonate; set => SetProperty(ref _impersonate, string.IsNullOrWhiteSpace(value) ? null : value.Trim()); }
+
+    /// <summary>Cookies, User-Agent and impersonation as the service sends them on every yt-dlp call.</summary>
+    public NetworkOptions ToNetworkOptions() => new(CookiesFilePath, UserAgent, Impersonate);
 }
 
 public sealed class ToolSettings : ObservableObject

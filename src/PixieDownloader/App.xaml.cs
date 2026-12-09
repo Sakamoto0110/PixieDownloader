@@ -47,6 +47,12 @@ public partial class App : Application
         _settings.LoadAsync().GetAwaiter().GetResult();
 
         _ytDlpService = new YtDlpService(_logger, appVersion: AppInfo.Version);
+        // Cookies, User-Agent and impersonation go on every yt-dlp call — the analysis and the plugins' included —
+        // so they live on the service and follow the settings from here.
+        var service = _ytDlpService;
+        var advanced = _settings.Current.Advanced;
+        service.Network = advanced.ToNetworkOptions();
+        advanced.PropertyChanged += (_, _) => service.Network = advanced.ToNetworkOptions();
         var pluginsDirectory = Path.Combine(AppContext.BaseDirectory, "plugins");
         _plugins = new PluginCatalog(
             pluginsDirectory,
@@ -55,6 +61,8 @@ public partial class App : Application
         // The official plugins come from the latest GitHub Release (or wherever settings point); same UA as the service.
         _store = new PluginStore(PluginStore.ResolveCatalogUrl(_settings.Current.Plugins.CatalogUrl), pluginsDirectory, $"PixieDownloader/{AppInfo.Version}");
         var viewModel = new MainViewModel(_ytDlpService, _settings, _logger, _plugins, _store);
+        // What plugins may ask of the app (API 1.2: the network options, "tentar de novo") goes through the view model.
+        _plugins.App = viewModel;
 
         // Plugins get their Configure here, on the UI thread, before the window exists; the window then
         // builds a tab for each one that has a UI. The VM is already listening, so their log lines land in the Logs tab.

@@ -43,6 +43,15 @@ public sealed class YtDlpService : IYtDlpService, IDisposable
     public string ToolsDirectory => _binaries.ToolsDirectory;
     public string ThumbnailCacheDirectory => _thumbnails.CacheDirectory;
 
+    /// <summary>
+    /// Cookies, User-Agent and impersonation added to every analysis and download — the plugins' analyses
+    /// included, since they go through this same instance. The app keeps it in step with the settings
+    /// (App.xaml.cs). Read once per call, so a change applies to the next call, never halfway through one.
+    /// A download request's own <see cref="AdvancedOptions.CookiesFile"/>, when set, wins over the cookies here.
+    /// yt-dlp reads a copy of the cookies file, never the file itself (<see cref="WithPrivateCookies"/>).
+    /// </summary>
+    public NetworkOptions Network { get; set; } = NetworkOptions.None;
+
     // ───────────────────────── Binary management ─────────────────────────
 
     public Task<ToolStatus> CheckYtDlpAsync(CancellationToken ct = default) => _binaries.CheckYtDlpAsync(ct);
@@ -69,8 +78,30 @@ public sealed class YtDlpService : IYtDlpService, IDisposable
             args.Add("--extractor-args");
             args.Add("youtube:comment_sort=top;max_comments=20,20,0,0");
         }
+        // A site behind Cloudflare blocks the analysis before any download, so it needs the cookies too — a private
+        // copy of them (WithPrivateCookies), in a folder of this analysis' own inside the staging folder.
+        var network = Network;
+        string? cookieDir = null;
+        if (!string.IsNullOrWhiteSpace(network.CookiesFile))
+        {
+            PrepareStagingDir();
+            cookieDir = Path.Combine(GetStagingDir(), "analysis-" + Guid.NewGuid().ToString("N"));
+            network = WithPrivateCookies(network, cookieDir);
+        }
+        args.AddRange(network.ToArgs());
         args.Add(url);
-        var (code, stdout, stderr) = await _runner.RunCapturedAsync(ytDlp, args, ct).ConfigureAwait(false);
+
+        int code;
+        string stdout, stderr;
+        try
+        {
+            (code, stdout, stderr) = await _runner.RunCapturedAsync(ytDlp, args, ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            if (cookieDir is not null)
+                try { Directory.Delete(cookieDir, recursive: true); } catch { /* the next start purges the staging folder */ }
+        }
         LogStderr(stderr, url);
 
         if (code != 0 || string.IsNullOrWhiteSpace(stdout))
@@ -669,15 +700,43 @@ public sealed class YtDlpService : IYtDlpService, IDisposable
             args.Add($"duration < {(int)max.TotalSeconds}");
         }
 
-        if (!string.IsNullOrWhiteSpace(r.Advanced.CookiesFile))
-        {
-            args.Add("--cookies");
-            args.Add(r.Advanced.CookiesFile);
-        }
+        args.AddRange(WithPrivateCookies(NetworkFor(Network, r.Advanced), tempDir).ToArgs());
 
         args.Add(r.Url);
         return args;
     }
+
+    /// <summary>
+    /// yt-dlp writes its whole cookie jar back into the <c>--cookies</c> file when it exits. With several runs at once
+    /// (the queue's parallel downloads, an analysis, a plugin's) each would overwrite the file with what it read at its
+    /// start, and a cookie written in between — the fresh <c>cf_clearance</c> a plugin just collected — would be lost
+    /// to whichever run ends last. So every run gets a copy in its own folder (deleted with it) and the file itself
+    /// only changes when someone writes it on purpose. A file that can't be copied (missing, locked) is passed as it
+    /// is, and yt-dlp says what's wrong in its own words.
+    /// </summary>
+    internal static NetworkOptions WithPrivateCookies(NetworkOptions network, string folder)
+    {
+        if (string.IsNullOrWhiteSpace(network.CookiesFile) || !File.Exists(network.CookiesFile))
+            return network;
+        try
+        {
+            Directory.CreateDirectory(folder);
+            var copy = Path.Combine(folder, "cookies.txt");
+            File.Copy(network.CookiesFile, copy, overwrite: true);
+            return network with { CookiesFile = copy };
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return network;
+        }
+    }
+
+    /// <summary>
+    /// The network options of one download: the service's, with the request's own cookies file (the field
+    /// <see cref="AdvancedOptions"/> has always had) in place of the service's when the request sets one.
+    /// </summary>
+    internal static NetworkOptions NetworkFor(NetworkOptions network, AdvancedOptions advanced)
+        => string.IsNullOrWhiteSpace(advanced.CookiesFile) ? network : network with { CookiesFile = advanced.CookiesFile };
 
     /// <summary>True when the video download needs a post-download ffmpeg pass: a GIF conversion,
     /// a speed change, or the "silent video + separate MP3" combo where the audio must be stripped

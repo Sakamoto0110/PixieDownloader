@@ -581,6 +581,85 @@ public sealed class PluginCatalogTests : IDisposable
         Assert.Contains("boom", error.Message);
     }
 
+    // ───── API 1.2: failures, network options, retry ─────
+
+    [Fact]
+    public void Failure_events_reach_a_loaded_plugin_and_stop_when_it_is_disabled()
+    {
+        Install("quiet", Manifest("quiet", entryType: Quiet));
+        var catalog = NewCatalog();
+        catalog.Initialize();
+        var host = catalog.Plugins[0].Host!;
+        Assert.True(host.TryGetCapability("quiet.lastFailure", out var last));
+        var lastFailure = Assert.IsType<Func<string?>>(last);
+
+        catalog.RaiseAnalysisFailed("https://example.com/v/1", "[generic] Unable to download webpage: HTTP Error 403: Forbidden");
+        Assert.Equal("analysis|https://example.com/v/1|[generic] Unable to download webpage: HTTP Error 403: Forbidden", lastFailure());
+
+        var request = new DownloadRequest("https://example.com/v/2", _root, "%(title)s.%(ext)s", new AudioOptions(), new AdvancedOptions());
+        catalog.RaiseDownloadFailed(request, new DownloadResult(request.Url, false, null, "Sign in to confirm you're not a bot", TimeSpan.Zero));
+        Assert.Equal("download|https://example.com/v/2|Sign in to confirm you're not a bot", lastFailure());
+
+        catalog.Disable("quiet");
+        catalog.RaiseAnalysisFailed("https://example.com/v/3", "boom");   // must not throw, must not reach it
+        Assert.Equal("download|https://example.com/v/2|Sign in to confirm you're not a bot", lastFailure());
+    }
+
+    [Fact]
+    public void Network_and_RetryFailed_go_to_the_app_and_a_disabled_plugin_cannot_touch_them()
+    {
+        Install("quiet", Manifest("quiet", entryType: Quiet));
+        var app = new FakeApp { Network = new NetworkOptions(@"C:\x\cookies.txt", "UA/1", null) };
+        var catalog = NewCatalog();
+        catalog.App = app;
+        catalog.Initialize();
+        IPluginHost host = catalog.Plugins[0].Host!;
+
+        Assert.Equal(app.Network, host.Network);
+
+        var options = new NetworkOptions(@"C:\app\local\cookies.txt", "Mozilla/5.0 Edg/158", "chrome");
+        host.SetNetwork(options);
+        Assert.Equal(options, app.Network);
+
+        app.RetryCount = 3;
+        Assert.Equal(3, host.RetryFailed("https://example.com/v/1"));
+        Assert.Equal(["https://example.com/v/1"], app.RetriedUrls);
+
+        catalog.Disable("quiet");
+        host.SetNetwork(NetworkOptions.None);
+        Assert.Equal(options, app.Network);                      // ignored: a plugin finishing late can't rewrite the settings
+        Assert.Equal(0, host.RetryFailed("https://example.com/v/1"));
+        Assert.Single(app.RetriedUrls);
+    }
+
+    [Fact]
+    public void Without_an_app_behind_the_catalog_there_is_nothing_to_read_or_retry()
+    {
+        Install("quiet", Manifest("quiet", entryType: Quiet));
+        var catalog = NewCatalog();
+        catalog.Initialize();
+        IPluginHost host = catalog.Plugins[0].Host!;
+
+        Assert.Equal(NetworkOptions.None, host.Network);
+        host.SetNetwork(new NetworkOptions("c.txt"));   // no app: nothing to write, and no exception
+        Assert.Equal(0, host.RetryFailed("https://example.com/"));
+    }
+
+    private sealed class FakeApp : IPluginAppBridge
+    {
+        public NetworkOptions Network { get; set; } = NetworkOptions.None;
+        public int RetryCount { get; set; }
+        public List<string> RetriedUrls { get; } = [];
+
+        public void SetNetwork(NetworkOptions options) => Network = options;
+
+        public int RetryFailed(string url)
+        {
+            RetriedUrls.Add(url);
+            return RetryCount;
+        }
+    }
+
     // ───── Uninstall ─────
 
     [Fact]

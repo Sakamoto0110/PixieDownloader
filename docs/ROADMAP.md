@@ -468,6 +468,19 @@ O formato não mudou — `payloadVersion` continua 1, só UI e loader de camada.
 Link pra playlist vira um filho por vídeo, cada um expansível. Sem mudança no
 app (Sdk 1.1).
 
+### Clearance 1.0 — verificação de site (fora do plano original, 2026-12-09)
+
+Quando um site barra o yt-dlp pedindo um navegador (o "sou humano" do
+Cloudflare, um login), o plugin avisa e abre o site numa janela WebView2. Passou
+na verificação: os cookies vão pra `local\cookies.txt`, o User-Agent da janela
+vai pras opções avançadas (com imitação de Chrome), e o app tenta de novo o que
+tinha falhado naquele site — a análise ou os itens da fila.
+
+Plugin e não app, pela regra deste documento, mesmo pedindo Sdk novo: a 1.2
+acrescenta ao `IPluginHost` os eventos de falha (`AnalysisFailed`,
+`DownloadFailed`), `Network`/`SetNetwork` e `RetryFailed`. Por isso ele só sai
+depois de uma release do app com o Sdk 1.2.
+
 ### Discovery 1.0 — módulo 3
 
 Módulo 3, com uma ou duas fontes fechadas em escopo, não "fontes obscuras" em
