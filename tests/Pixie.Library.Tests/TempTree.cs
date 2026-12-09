@@ -69,6 +69,65 @@ public sealed class TempTree : IDisposable
         return Directory.GetLastWriteTimeUtc(dir) != previous;
     }
 
+    /// <summary>
+    /// Publishes the folder stamps the test's own writes left pending: lists every folder of the tree (opening a handle is
+    /// what publishes a lazy stamp, see <see cref="WaitForFolderChange"/>) until two passes read the same mtimes, for two
+    /// seconds at most. A real library is not scanned microseconds after a file lands in it. Without this, on the GitHub
+    /// runner the scan could record a folder's old stamp and then publish the new one with its own listing, so "nothing
+    /// changed since the scan" came out false — it did on the 1.10.0 release run, in
+    /// <c>A_new_source_counts_as_changed_only_when_its_folder_exists</c>. Never seen on a desktop, where NTFS stamps at once.
+    /// </summary>
+    public void Settle()
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(2);
+        Dictionary<string, DateTime>? previous = null;
+        while (true)
+        {
+            var stamps = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
+            foreach (var dir in Folders())
+            {
+                try
+                {
+                    _ = Directory.EnumerateFileSystemEntries(dir).FirstOrDefault();
+                    stamps[dir] = Directory.GetLastWriteTimeUtc(dir);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    // a folder a test made unlistable: nothing to publish there
+                }
+            }
+            if (previous is not null && stamps.Count == previous.Count
+                && stamps.All(s => previous.TryGetValue(s.Key, out var before) && before == s.Value))
+                return;
+            if (DateTime.UtcNow > deadline)
+                return;
+            previous = stamps;
+            Thread.Sleep(5);
+        }
+    }
+
+    private IEnumerable<string> Folders()
+    {
+        var pending = new Stack<string>();
+        pending.Push(Root);
+        while (pending.Count > 0)
+        {
+            var dir = pending.Pop();
+            yield return dir;
+            string[] children;
+            try
+            {
+                children = Directory.GetDirectories(dir);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                continue;
+            }
+            foreach (var child in children)
+                pending.Push(child);
+        }
+    }
+
     /// <summary>Denies the current user the right to list <paramref name="relative"/> (the B5 case: a folder that exists and refuses).</summary>
     public void DenyListing(string relative) => Deny(relative, FileSystemRights.ListDirectory);
 
