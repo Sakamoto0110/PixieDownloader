@@ -26,14 +26,19 @@ App desktop **WPF / .NET 10** (Windows) — uma interface gráfica para o [`yt-d
 
 ## Baixar
 
-Na página de [Releases](https://github.com/Sakamoto0110/PixieDownloader/releases), cada versão traz dois `.zip` — extraia e abra `PixieDownloader.exe`:
+Na página de [Releases](https://github.com/Sakamoto0110/PixieDownloader/releases), escolha **um**:
 
-| Arquivo | Precisa de |
-|---|---|
-| `PixieDownloader-vX.Y.Z-win-x64.zip` | [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0) instalado |
-| `PixieDownloader-vX.Y.Z-win-x64-portable.zip` | nada — o .NET vai dentro do `.exe` |
+| Arquivo | Como usar | Precisa de |
+|---|---|---|
+| `PixieDownloader-vX.Y.Z-win-x64-setup.exe` (**recomendado**) | instala só pra você, sem administrador; na última tela você escolhe os atalhos (Menu Iniciar, área de trabalho) | nada |
+| `PixieDownloader-vX.Y.Z-win-x64-portable.zip` | extraia onde quiser e abra `PixieDownloader.exe` | nada — o .NET vai dentro do `.exe` |
+| `PixieDownloader-vX.Y.Z-win-x64.zip` | o mesmo, bem menor | [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0) instalado |
 
-Nenhum dos dois traz `yt-dlp`/`ffmpeg`: na primeira abertura o app baixa os dois sozinho (~100 MB) para `tools\` e depois mantém o yt-dlp atualizado. `SHA256SUMS.txt` na release confere os pacotes.
+**"O Windows protegeu o computador"?** O app ainda não tem assinatura digital, então o Windows pode avisar na primeira vez: clique em **Mais informações** › **Executar assim mesmo**. O `SHA256SUMS.txt` da release confere se o arquivo é o que saiu daqui (`Get-FileHash <arquivo>` no PowerShell).
+
+Nenhum dos três traz `yt-dlp`/`ffmpeg`: na primeira abertura o app baixa os dois sozinho (~100 MB) para `tools\`. Daí em diante ele avisa quando sai versão nova — dele mesmo, do yt-dlp e do ffmpeg — e atualiza com um clique, instalado ou portátil.
+
+**Desinstalar** (Configurações do Windows › Aplicativos) pergunta se você quer manter as configurações, os plugins e os dados. Músicas e vídeos nunca são apagados, nem os que estiverem dentro da pasta do app.
 
 ## Como rodar (dev)
 
@@ -55,7 +60,8 @@ dotnet run --project src/PixieDownloader -c Release
 | `src/PixieDownloader` (`net10.0-windows`) | App WPF: Views, ViewModels, tema. |
 | `tests/YtDlpCore.Tests` | Testes do parser. |
 | `src/SmokeTest` | Harness de fumaça (offline + online opcional) que valida o pipeline de velocidade/ffmpeg de ponta a ponta. |
-| `scripts/release.ps1` + `.github/workflows/release.yml` | Monta os dois `.zip` da release (local ou ao fazer push de um tag `vX.Y.Z`). |
+| `installer/PixieDownloader.iss` | O instalador ([Inno Setup](https://jrsoftware.org/isinfo.php) 6), compilado pelo `release.ps1`. |
+| `scripts/release.ps1` + `.github/workflows/release.yml` | Monta o instalador e os dois `.zip` da release (local ou ao fazer push de um tag `vX.Y.Z`). |
 
 ---
 

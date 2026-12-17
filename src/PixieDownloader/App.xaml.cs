@@ -57,7 +57,10 @@ public partial class App : Application
         var flavor = AppUpdater.CurrentFlavor();
         var exePath = Environment.ProcessPath;
         if (flavor is not null && exePath is not null)
+        {
             AppUpdater.CleanUp(exePath);   // the .old exe and .~update\ the last update left
+            InstallRegistration.Sync(exePath, AppInfo.Version);   // installed with the Setup: Windows shows the version that runs
+        }
 
         // ───── Composition root: wire the object graph by hand (no DI container) ─────
         _logger = new SessionLogger();
