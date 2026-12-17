@@ -16,6 +16,19 @@ Os plugins oficiais têm versão e release próprias, separadas das do app: a ta
 - **Library 1.0.0** — 2026-09-15 — módulo 2 do roadmap: a aba **Biblioteca** cataloga o que já está em disco. Pastas nomeadas apontam pra pastas reais (Adicionar pasta, renomear, remover — nenhum arquivo é tocado) e tudo abaixo delas entra num índice com título, artista, álbum, duração, bitrate e o número de capítulos ID3 — um mix com a tracklist gravada mostra "24 faixas". Busca sem acento por título/artista/álbum/arquivo/pasta, filtro por tipo (áudio, vídeo, outros), ordem (recentes, título, artista, duração, tamanho, pasta), rodapé com contagem, duração e tamanho do que está na tela. Duplo clique ou **Abrir** abre no programa que você escolher em Opções (VLC é a recomendação) ou no padrão do Windows; **Pasta** mostra o arquivo no Explorer. Só áudio e vídeo entram por padrão; "Outras extensões" em Opções acrescenta o que quiser (gif, por exemplo) e a extensão aparece em cada linha. **O que o app baixa entra sozinho**: ao terminar um download, a pasta de saída vira uma pasta do catálogo se nenhuma a contém (dá pra desligar em Opções) e o arquivo aparece na hora. Abrir a aba confere as pastas e sincroniza só o que mudou — as tags são lidas uma vez e relidas só quando o arquivo muda; **Sincronizar** faz a varredura completa. Disco desligado não apaga nada: a pasta fica marcada como não encontrada e o que já estava no catálogo continua listado. Tudo em `data\library\` (`manifest.json` legível, `index.json`).
 - **TrackTracer 1.0.0** — 2026-09-15 — a primeira release própria; o mesmo plugin que saiu junto com o app 1.7.0.
 
+## [1.11.0] — 2026-12-17
+
+### Adicionado
+- **Instalador.** O `PixieDownloader-v1.11.0-win-x64-setup.exe` instala só pra você, sem administrador, e já leva o .NET. Na última tela você escolhe: abrir o app, **Adicionar ao Menu Iniciar** e **Criar atalho na área de trabalho**. Depois disso o app se atualiza sozinho, como a versão portátil. Os dois `.zip` continuam existindo.
+- **Desinstalar** pelo Windows pergunta se você quer apagar também as configurações, os plugins e os dados deles; o padrão é manter. Músicas e vídeos nunca são apagados, nem os que estiverem dentro da pasta do app.
+- **Checagem de atualização a cada 24 horas com o app aberto**: antes era só na abertura e no botão "Verificar atualização". Vale pro app, pro yt-dlp e, agora também, pro **ffmpeg** (o "Completo", que o app baixa).
+
+### Alterado
+- O aviso de versão nova do yt-dlp e do ffmpeg foi pro rodapé: uma bolinha amarela e **Atualizar** ao lado da ferramenta que está atrasada. O topo fica só pra atualização do próprio app.
+
+### Corrigido
+- O ffmpeg é baixado do GitHub do mesmo autor quando o site dele (gyan.dev) está fora do ar. Antes, a primeira abertura ficava sem ffmpeg.
+
 ## [1.10.0] — 2026-12-09
 
 ### Adicionado
