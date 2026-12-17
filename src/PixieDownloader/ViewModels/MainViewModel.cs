@@ -25,6 +25,7 @@ public sealed class MainViewModel : ObservableObject, IPluginAppBridge
     private readonly SessionLogger _logger;
     private readonly PluginCatalog _plugins;
     private readonly PluginStore _store;
+    private readonly FfmpegUpdateChecker _ffmpegUpdates;
     private readonly AppUpdater? _updater;
     private readonly Dispatcher _dispatcher;
 
@@ -39,13 +40,14 @@ public sealed class MainViewModel : ObservableObject, IPluginAppBridge
     private bool _importNumbered;        // imported rows get a "N - " file-name prefix (N = position in the list)
 
     /// <param name="updater">Null when this isn't a published exe (<c>dotnet run</c>): no self-update then.</param>
-    public MainViewModel(IYtDlpService service, SettingsService settings, SessionLogger logger, PluginCatalog plugins, PluginStore store, AppUpdater? updater = null)
+    public MainViewModel(IYtDlpService service, SettingsService settings, SessionLogger logger, PluginCatalog plugins, PluginStore store, FfmpegUpdateChecker ffmpegUpdates, AppUpdater? updater = null)
     {
         _service = service;
         _settings = settings;
         _logger = logger;
         _plugins = plugins;
         _store = store;
+        _ffmpegUpdates = ffmpegUpdates;
         _updater = updater;
         _dispatcher = Application.Current?.Dispatcher ?? Dispatcher.CurrentDispatcher;
         // Plugins load before the window exists; listening from the start keeps their load lines in the Logs tab,
@@ -79,7 +81,9 @@ public sealed class MainViewModel : ObservableObject, IPluginAppBridge
         CheckUpdateCommand = new AsyncRelayCommand(CheckAllUpdatesAsync);
         AppUpdateCommand = new AsyncRelayCommand(RunAppUpdateAsync, CanRunAppUpdate);
         OpenAppReleaseCommand = new RelayCommand(OpenAppRelease);
-        UpdateYtDlpCommand = new AsyncRelayCommand(UpdateYtDlpAsync);
+        // Both replace an exe a running download is using, which Windows refuses: they wait for the queue to stop.
+        UpdateYtDlpCommand = new AsyncRelayCommand(UpdateYtDlpAsync, () => !IsDownloading && !YtDlp.IsWorking);
+        UpdateFfmpegCommand = new AsyncRelayCommand(() => InstallFfmpegAsync(FfmpegInstallKind.Full), () => !IsDownloading && !Ffmpeg.IsWorking);
         BrowseOutputDirectoryCommand = new RelayCommand(BrowseOutputDirectory);
         BrowseCookiesFileCommand = new RelayCommand(BrowseCookiesFile);
         ClearCookiesCommand = new RelayCommand(ClearCookies);
@@ -165,6 +169,7 @@ public sealed class MainViewModel : ObservableObject, IPluginAppBridge
     public AsyncRelayCommand AppUpdateCommand { get; }
     public RelayCommand OpenAppReleaseCommand { get; }
     public AsyncRelayCommand UpdateYtDlpCommand { get; }
+    public AsyncRelayCommand UpdateFfmpegCommand { get; }
     public RelayCommand BrowseOutputDirectoryCommand { get; }
     public RelayCommand BrowseCookiesFileCommand { get; }
     public RelayCommand ClearCookiesCommand { get; }
@@ -1056,6 +1061,8 @@ public sealed class MainViewModel : ObservableObject, IPluginAppBridge
             {
                 CancelCommand.NotifyCanExecuteChanged();
                 AnalyzeGifPreviewCommand.NotifyCanExecuteChanged();
+                UpdateYtDlpCommand.NotifyCanExecuteChanged();
+                UpdateFfmpegCommand.NotifyCanExecuteChanged();
                 OnPropertyChanged(nameof(ShowProgress));
                 OnPropertyChanged(nameof(TaskbarState));
             }
@@ -1089,13 +1096,6 @@ public sealed class MainViewModel : ObservableObject, IPluginAppBridge
     {
         get => _updateInfo;
         set => SetProperty(ref _updateInfo, value);
-    }
-
-    private bool _updateAvailable;
-    public bool UpdateAvailable
-    {
-        get => _updateAvailable;
-        set => SetProperty(ref _updateAvailable, value);
     }
 
     // ───────────────────────── Plugins tab ─────────────────────────
@@ -1298,11 +1298,12 @@ public sealed class MainViewModel : ObservableObject, IPluginAppBridge
         // that was already there.
         var freshYtDlp = await EnsureToolsAsync();
         if (Settings.Tools.AutoCheckUpdatesOnStartup && YtDlp.Installed && !freshYtDlp)
-            _ = CheckUpdateAsync();
+            _ = CheckToolUpdatesAsync(quiet: false);
         if (JustUpdated)
             StatusText = $"Atualizado para a {AppInfo.VersionLabel}.";
         if (_updater is not null && Settings.Updates.CheckOnStartup)
             _ = CheckAppUpdateAsync(quiet: true);
+        _updateTimer = new DispatcherTimer(UpdateSchedule.LookEvery, DispatcherPriority.Background, OnUpdateTick, _dispatcher);
     }
 
     /// <summary>
@@ -1339,6 +1340,7 @@ public sealed class MainViewModel : ObservableObject, IPluginAppBridge
         _autoAnalyzeCts?.Cancel();
         _analyzeCts?.Cancel();
         _gifPreviewCts?.Cancel();
+        _updateTimer?.Stop();
         _appUpdateCts.Cancel();   // a half-downloaded update is dropped; one already staged goes in at exit (App.OnExit)
 
         // Freeze the debounced saves: the only write from here on is the final snapshot below, taken
@@ -2512,6 +2514,7 @@ public sealed class MainViewModel : ObservableObject, IPluginAppBridge
         {
             var progress = new Progress<double>(v => { ProgressValue = v; StatusText = $"Baixando yt-dlp... {v:0}%"; });
             await _service.DownloadYtDlpAsync(progress, CancellationToken.None);
+            YtDlp.NewRelease = null;
             StatusText = "yt-dlp instalado.";
         }
         catch (Exception ex) { StatusText = $"Erro ao instalar yt-dlp: {ex.Message}"; }
@@ -2534,24 +2537,76 @@ public sealed class MainViewModel : ObservableObject, IPluginAppBridge
         {
             var progress = new Progress<double>(v => { ProgressValue = v; StatusText = $"Baixando ffmpeg... {v:0}%"; });
             await _service.DownloadFfmpegAsync(kind, progress, CancellationToken.None);
+            Ffmpeg.NewRelease = null;
             StatusText = "ffmpeg instalado.";
         }
         catch (Exception ex) { StatusText = $"Erro ao instalar ffmpeg: {ex.Message}"; }
         finally { Ffmpeg.IsWorking = false; ProgressValue = 0; await RefreshToolsAsync(); }
     }
 
-    private async Task CheckUpdateAsync()
+    // Both checks (yt-dlp / ffmpeg, and the app itself) run at startup, on "Verificar atualização" and, while the app
+    // stays open, once a day (UpdateSchedule). Each counts its own day and has its own switch in the settings.
+    private DispatcherTimer? _updateTimer;
+
+    private async void OnUpdateTick(object? sender, EventArgs e)
     {
+        if (Settings.Tools.AutoCheckUpdatesOnStartup && !YtDlp.IsWorking && !Ffmpeg.IsWorking
+            && UpdateSchedule.IsDue(Settings.Tools.LastUpdateCheck, DateTimeOffset.Now))
+            await CheckToolUpdatesAsync(quiet: true);
+        if (_updater is not null && Settings.Updates.CheckOnStartup && UpdateSchedule.IsDue(_lastAppUpdateCheck, DateTimeOffset.Now))
+            await CheckAppUpdateAsync(quiet: true);
+    }
+
+    /// <summary>
+    /// yt-dlp and ffmpeg against their newest releases; whatever is behind gets a yellow dot and "Atualizar" in the status bar.
+    /// One failing doesn't stop the other. Quiet = the daily check: it only speaks in the status bar to say something is
+    /// behind, and only while the app is idle — a running download shows its progress there.
+    /// </summary>
+    private async Task CheckToolUpdatesAsync(bool quiet)
+    {
+        using var timeout = new CancellationTokenSource(UpdateSchedule.Timeout);
+        var outdated = new List<string>();
+        var current = new List<string>();
+        string? failure = null;
+
+        if (!quiet || YtDlp.Installed)
+        {
+            try
+            {
+                UpdateInfo = await _service.CheckYtDlpUpdateAsync(timeout.Token);
+                YtDlp.NewRelease = UpdateInfo.UpdateAvailable ? UpdateInfo : null;
+                (UpdateInfo.UpdateAvailable ? outdated : current).Add(UpdateInfo.UpdateAvailable ? $"yt-dlp {UpdateInfo.LatestVersion}" : "yt-dlp");
+            }
+            catch (Exception ex) { failure = FailureOf(ex); }
+        }
+
         try
         {
-            UpdateInfo = await _service.CheckYtDlpUpdateAsync();
-            UpdateAvailable = UpdateInfo.UpdateAvailable;
-            Settings.Tools.LastUpdateCheck = DateTimeOffset.Now;
-            StatusText = UpdateAvailable
-                ? $"Atualização disponível: {UpdateInfo.LatestVersion}"
-                : "yt-dlp está atualizado.";
+            var installed = await _service.CheckFfmpegAsync(timeout.Token);
+            var ffmpeg = await _ffmpegUpdates.CheckAsync(installed, timeout.Token);
+            Ffmpeg.NewRelease = ffmpeg is { UpdateAvailable: true } ? ffmpeg : null;
+            if (ffmpeg is not null)
+                (ffmpeg.UpdateAvailable ? outdated : current).Add(ffmpeg.UpdateAvailable ? $"ffmpeg {ffmpeg.LatestVersion}" : "ffmpeg");
         }
-        catch (Exception ex) { StatusText = $"Falha ao checar atualização: {ex.Message}"; }
+        catch (Exception ex) { failure ??= FailureOf(ex); }
+
+        // A failed check doesn't count: the timer tries again on its next look instead of a day later.
+        if (failure is null)
+            Settings.Tools.LastUpdateCheck = DateTimeOffset.Now;
+
+        var summary = outdated.Count > 0 ? $"Atualização disponível: {string.Join(" e ", outdated)}."
+            : failure is not null ? null
+            : current.Count > 1 ? $"{string.Join(" e ", current)} estão atualizados."
+            : current.Count == 1 ? $"{current[0]} está atualizado."
+            : null;
+        if (summary is not null)
+            LogUpdate(LogLevel.Info, summary);
+        if (failure is not null)
+            LogUpdate(LogLevel.Warning, $"checar yt-dlp/ffmpeg: {failure}");
+        if (!quiet || (outdated.Count > 0 && !ShowProgress))
+            StatusText = summary ?? $"Falha ao checar atualização: {failure}";
+
+        static string FailureOf(Exception ex) => ex is OperationCanceledException ? "sem resposta a tempo" : ex.Message;
     }
 
     private async Task UpdateYtDlpAsync()
@@ -2561,17 +2616,17 @@ public sealed class MainViewModel : ObservableObject, IPluginAppBridge
         {
             var progress = new Progress<double>(v => { ProgressValue = v; StatusText = $"Atualizando yt-dlp... {v:0}%"; });
             await _service.UpdateYtDlpAsync(progress, CancellationToken.None);
-            UpdateAvailable = false;
+            YtDlp.NewRelease = null;
             StatusText = "yt-dlp atualizado.";
         }
         catch (Exception ex) { StatusText = $"Erro ao atualizar: {ex.Message}"; }
         finally { YtDlp.IsWorking = false; ProgressValue = 0; await RefreshToolsAsync(); }
     }
 
-    /// <summary>"Verificar atualização": the yt-dlp check as before, then the app's own (when it can update itself).</summary>
+    /// <summary>"Verificar atualização": yt-dlp and ffmpeg, then the app's own (when it can update itself).</summary>
     private async Task CheckAllUpdatesAsync()
     {
-        await CheckUpdateAsync();
+        await CheckToolUpdatesAsync(quiet: false);
         if (await CheckAppUpdateAsync(quiet: false) is { } app)
             StatusText = $"{StatusText} {app}";
     }
@@ -2584,6 +2639,7 @@ public sealed class MainViewModel : ObservableObject, IPluginAppBridge
 
     private readonly CancellationTokenSource _appUpdateCts = new();
     private AppRelease? _appRelease;
+    private DateTimeOffset? _lastAppUpdateCheck;   // the last one that worked; not saved, since every start checks anyway
 
     /// <summary>Set by App when this start is the restart after an update.</summary>
     public bool JustUpdated { get; init; }
@@ -2652,7 +2708,7 @@ public sealed class MainViewModel : ObservableObject, IPluginAppBridge
         }
     }
 
-    /// <summary>Looks for a newer release. Returns a line for the status bar, or null (quiet = the startup check, which only shows the badge).</summary>
+    /// <summary>Looks for a newer release. Returns a line for the status bar, or null (quiet = the startup and daily checks, which only show the badge).</summary>
     private async Task<string?> CheckAppUpdateAsync(bool quiet)
     {
         if (_updater is null)
@@ -2662,6 +2718,9 @@ public sealed class MainViewModel : ObservableObject, IPluginAppBridge
         try
         {
             var release = await _updater.CheckAsync(_appUpdateCts.Token);
+            _lastAppUpdateCheck = DateTimeOffset.Now;
+            if (AppUpdateState is AppUpdateState.Downloading or AppUpdateState.Ready)
+                return null;   // "Atualizar app" was clicked while this was asking: the download keeps its state
             if (release is null)
             {
                 _appRelease = null;

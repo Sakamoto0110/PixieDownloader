@@ -36,7 +36,7 @@ public sealed class AppSettings : ObservableObject
 public sealed class UpdateSettings : ObservableObject
 {
     private bool _checkOnStartup = true;
-    /// <summary>Look for a newer release once at startup (quietly: offline says nothing). "Verificar atualização" always looks.</summary>
+    /// <summary>Look for a newer release at startup and then daily while the app stays open (quietly: offline says nothing). "Verificar atualização" always looks.</summary>
     public bool CheckOnStartup { get => _checkOnStartup; set => SetProperty(ref _checkOnStartup, value); }
 
     private string? _releasesUrl;
@@ -262,9 +262,11 @@ public sealed class ToolSettings : ObservableObject
     public string FfmpegPath { get => _ffmpegPath; set => SetProperty(ref _ffmpegPath, value); }
 
     private DateTimeOffset? _lastUpdateCheck;
+    /// <summary>The last yt-dlp / ffmpeg update check that worked; the daily one is counted from here.</summary>
     public DateTimeOffset? LastUpdateCheck { get => _lastUpdateCheck; set => SetProperty(ref _lastUpdateCheck, value); }
 
     private bool _autoCheckUpdatesOnStartup = true;
+    /// <summary>Look for a newer yt-dlp / ffmpeg without being asked: at startup and then daily while the app stays open.</summary>
     public bool AutoCheckUpdatesOnStartup { get => _autoCheckUpdatesOnStartup; set => SetProperty(ref _autoCheckUpdatesOnStartup, value); }
 }
 

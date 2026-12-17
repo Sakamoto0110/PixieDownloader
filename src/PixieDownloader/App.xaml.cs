@@ -24,6 +24,7 @@ public partial class App : Application
     private PluginCatalog? _plugins;
     private PluginStore? _store;
     private AppUpdater? _updater;
+    private FfmpegUpdateChecker? _ffmpegUpdates;
 
     protected override void OnStartup(StartupEventArgs e)
     {
@@ -83,7 +84,8 @@ public partial class App : Application
         _store = new PluginStore(PluginStore.ResolveCatalogUrl(_settings.Current.Plugins.CatalogUrl), pluginsDirectory, $"PixieDownloader/{AppInfo.Version}");
         if (flavor is { } f && exePath is not null)
             _updater = new AppUpdater(AppUpdater.ResolveReleasesUrl(_settings.Current.Updates.ReleasesUrl), exePath, AppInfo.Version, f, $"PixieDownloader/{AppInfo.Version}");
-        var viewModel = new MainViewModel(_ytDlpService, _settings, _logger, _plugins, _store, _updater)
+        _ffmpegUpdates = new FfmpegUpdateChecker(_ytDlpService.ToolsDirectory, $"PixieDownloader/{AppInfo.Version}");
+        var viewModel = new MainViewModel(_ytDlpService, _settings, _logger, _plugins, _store, _ffmpegUpdates, _updater)
         {
             JustUpdated = afterUpdate is not null,
         };
@@ -134,6 +136,7 @@ public partial class App : Application
         _plugins?.ShutdownAll();
         _store?.Dispose();
         _updater?.Dispose();
+        _ffmpegUpdates?.Dispose();
         _settings?.Dispose();
         _ytDlpService?.Dispose();
         _logger?.Dispose();
