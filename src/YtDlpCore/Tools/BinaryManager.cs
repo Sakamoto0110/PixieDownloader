@@ -12,6 +12,8 @@ public sealed class BinaryManager
     private const string YtDlpUrl = "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe";
     private const string YtDlpChecksumUrl = "https://github.com/yt-dlp/yt-dlp/releases/latest/download/SHA2-256SUMS";
     private const string FfmpegFullUrl = "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip";
+    private const string FfmpegFullMirrorLatest = "https://github.com/GyanD/codexffmpeg/releases/latest";
+    private const string FfmpegFullMirrorFormat = "https://github.com/GyanD/codexffmpeg/releases/download/{0}/ffmpeg-{0}-essentials_build.zip";
     private const string FfmpegMinimalUrl = "https://github.com/BtbN/FFmpeg-Builds/releases/latest/download/ffmpeg-master-latest-win64-lgpl-shared.zip";
 
     private readonly HttpClient _http;
@@ -102,18 +104,45 @@ public sealed class BinaryManager
     public async Task DownloadFfmpegAsync(FfmpegInstallKind kind, IProgress<double>? progress, CancellationToken ct)
     {
         Directory.CreateDirectory(ToolsDirectory);
-        var url = kind == FfmpegInstallKind.Full ? FfmpegFullUrl : FfmpegMinimalUrl;
         var tmpZip = Path.Combine(ToolsDirectory, "ffmpeg-download.zip");
         Log(LogLevel.Info, $"Baixando ffmpeg ({kind})...");
 
         // Download is the bulk of the work: map to 0..90%, extraction 90..100%.
         IProgress<double>? dlProgress = progress is null ? null : new Progress<double>(p => progress.Report(p * 0.9));
-        await DownloadFileWithProgressAsync(url, tmpZip, dlProgress, ct).ConfigureAwait(false);
+        if (kind == FfmpegInstallKind.Full)
+            await DownloadFfmpegFullAsync(tmpZip, dlProgress, ct).ConfigureAwait(false);
+        else
+            await DownloadFileWithProgressAsync(FfmpegMinimalUrl, tmpZip, dlProgress, ct).ConfigureAwait(false);
 
         await ExtractBinFolderAsync(tmpZip, ToolsDirectory, ct).ConfigureAwait(false);
         TryDelete(tmpZip);
         progress?.Report(100);
         Log(LogLevel.Info, $"ffmpeg instalado em {ToolsDirectory}");
+    }
+
+    /// <summary>
+    /// gyan.dev first, as always; when it doesn't answer (it is a small site, and 503 is common), the same zip from its
+    /// author's GitHub releases. The file name there carries the version, which is where <c>releases/latest</c> redirects to.
+    /// </summary>
+    private async Task DownloadFfmpegFullAsync(string destPath, IProgress<double>? progress, CancellationToken ct)
+    {
+        try
+        {
+            await DownloadFileWithProgressAsync(FfmpegFullUrl, destPath, progress, ct).ConfigureAwait(false);
+            return;
+        }
+        catch (HttpRequestException ex)
+        {
+            Log(LogLevel.Warning, $"gyan.dev não respondeu ({ex.Message}) — baixando o mesmo build pelo GitHub...");
+        }
+
+        string version;
+        using (var latest = await _http.GetAsync(FfmpegFullMirrorLatest, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false))
+        {
+            latest.EnsureSuccessStatusCode();
+            version = latest.RequestMessage!.RequestUri!.Segments[^1].Trim('/');   // …/releases/tag/9.1
+        }
+        await DownloadFileWithProgressAsync(string.Format(FfmpegFullMirrorFormat, version), destPath, progress, ct).ConfigureAwait(false);
     }
 
     private async Task DownloadFileWithProgressAsync(string url, string destPath, IProgress<double>? progress, CancellationToken ct)
