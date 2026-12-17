@@ -83,14 +83,6 @@
                                 Command="{Binding AppUpdateCommand}" ToolTip="{Binding AppUpdateToolTip}"
                                 ToolTipService.ShowOnDisabled="True"/>
                     </StackPanel>
-                    <Border Background="{StaticResource Brush.Warning}" CornerRadius="6" Padding="8,3" Margin="0,0,8,0"
-                            VerticalAlignment="Center" Visibility="{Binding UpdateAvailable, Converter={StaticResource BoolToVis}}">
-                        <TextBlock Text="Atualizar" Foreground="#1A1A1A" FontSize="12" FontWeight="SemiBold"/>
-                    </Border>
-                    <Button Content="Atualizar yt-dlp" Style="{StaticResource GhostButton}" Padding="10,5" Margin="0,0,12,0"
-                            Command="{Binding UpdateYtDlpCommand}"
-                            Visibility="{Binding UpdateAvailable, Converter={StaticResource BoolToVis}}"/>
-
                     <Button Content="Verificar atualização" Style="{StaticResource GhostButton}" Padding="10,5"
                             Command="{Binding CheckUpdateCommand}" Margin="0,0,12,0"/>
 
@@ -448,7 +440,19 @@
                     <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
 
-                <TextBlock Grid.Column="0" Text="{Binding StatusText}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                <!-- The progress bar's column is empty while idle: the text takes it, or a longer notice would be cut. -->
+                <TextBlock Grid.Column="0" Text="{Binding StatusText}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis">
+                    <TextBlock.Style>
+                        <Style TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
+                            <Setter Property="Grid.ColumnSpan" Value="2"/>
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding ShowProgress}" Value="True">
+                                    <Setter Property="Grid.ColumnSpan" Value="1"/>
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </TextBlock.Style>
+                </TextBlock>
 
                 <ProgressBar Grid.Column="1" VerticalAlignment="Center" Margin="16,0" Height="8"
                              Minimum="0" Maximum="100" Value="{Binding ProgressValue}"
@@ -477,6 +481,8 @@
                         <Ellipse x:Name="DebugDot" Width="9" Height="9" VerticalAlignment="Center"/>
                         <TextBlock Text="debug" Margin="6,0,0,0" Style="{StaticResource Hint}" VerticalAlignment="Center"/>
                     </StackPanel>
+                    <!-- Each tool: red dot + Instalar when missing, yellow dot + Atualizar when a newer version is out (the
+                         button waits for the queue to stop), green when there's nothing to do. -->
                     <StackPanel Orientation="Horizontal" Margin="0,0,12,0" ToolTip="{Binding YtDlp.Tooltip}">
                         <Ellipse Width="9" Height="9" VerticalAlignment="Center"
                                  Fill="{Binding YtDlp.GlyphColorKey, Converter={StaticResource ResBrush}}"/>
@@ -484,6 +490,9 @@
                         <Button Content="Instalar" Style="{StaticResource GhostButton}" Padding="8,2" Margin="6,0,0,0" FontSize="11"
                                 Command="{Binding InstallYtDlpCommand}"
                                 Visibility="{Binding YtDlp.Installed, Converter={StaticResource InverseBoolToVis}}"/>
+                        <Button Content="Atualizar" Style="{StaticResource GhostButton}" Padding="8,2" Margin="6,0,0,0" FontSize="11"
+                                Command="{Binding UpdateYtDlpCommand}" ToolTip="{Binding YtDlp.UpdateToolTip}" ToolTipService.ShowOnDisabled="True"
+                                Visibility="{Binding YtDlp.UpdateAvailable, Converter={StaticResource BoolToVis}}"/>
                     </StackPanel>
                     <StackPanel Orientation="Horizontal" ToolTip="{Binding Ffmpeg.Tooltip}">
                         <Ellipse Width="9" Height="9" VerticalAlignment="Center"
@@ -492,6 +501,9 @@
                         <Button Content="Instalar" Style="{StaticResource GhostButton}" Padding="8,2" Margin="6,0,0,0" FontSize="11"
                                 Command="{Binding InstallFfmpegCommand}"
                                 Visibility="{Binding Ffmpeg.Installed, Converter={StaticResource InverseBoolToVis}}"/>
+                        <Button Content="Atualizar" Style="{StaticResource GhostButton}" Padding="8,2" Margin="6,0,0,0" FontSize="11"
+                                Command="{Binding UpdateFfmpegCommand}" ToolTip="{Binding Ffmpeg.UpdateToolTip}" ToolTipService.ShowOnDisabled="True"
+                                Visibility="{Binding Ffmpeg.UpdateAvailable, Converter={StaticResource BoolToVis}}"/>
                     </StackPanel>
                 </StackPanel>
             </Grid>

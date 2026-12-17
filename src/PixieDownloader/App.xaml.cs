@@ -24,6 +24,7 @@ public partial class App : Application
     private PluginCatalog? _plugins;
     private PluginStore? _store;
     private AppUpdater? _updater;
+    private FfmpegUpdateChecker? _ffmpegUpdates;
 
     protected override void OnStartup(StartupEventArgs e)
     {
@@ -56,7 +57,10 @@ public partial class App : Application
         var flavor = AppUpdater.CurrentFlavor();
         var exePath = Environment.ProcessPath;
         if (flavor is not null && exePath is not null)
+        {
             AppUpdater.CleanUp(exePath);   // the .old exe and .~update\ the last update left
+            InstallRegistration.Sync(exePath, AppInfo.Version);   // installed with the Setup: Windows shows the version that runs
+        }
 
         // ───── Composition root: wire the object graph by hand (no DI container) ─────
         _logger = new SessionLogger();
@@ -83,7 +87,8 @@ public partial class App : Application
         _store = new PluginStore(PluginStore.ResolveCatalogUrl(_settings.Current.Plugins.CatalogUrl), pluginsDirectory, $"PixieDownloader/{AppInfo.Version}");
         if (flavor is { } f && exePath is not null)
             _updater = new AppUpdater(AppUpdater.ResolveReleasesUrl(_settings.Current.Updates.ReleasesUrl), exePath, AppInfo.Version, f, $"PixieDownloader/{AppInfo.Version}");
-        var viewModel = new MainViewModel(_ytDlpService, _settings, _logger, _plugins, _store, _updater)
+        _ffmpegUpdates = new FfmpegUpdateChecker(_ytDlpService.ToolsDirectory, $"PixieDownloader/{AppInfo.Version}");
+        var viewModel = new MainViewModel(_ytDlpService, _settings, _logger, _plugins, _store, _ffmpegUpdates, _updater)
         {
             JustUpdated = afterUpdate is not null,
         };
@@ -134,6 +139,7 @@ public partial class App : Application
         _plugins?.ShutdownAll();
         _store?.Dispose();
         _updater?.Dispose();
+        _ffmpegUpdates?.Dispose();
         _settings?.Dispose();
         _ytDlpService?.Dispose();
         _logger?.Dispose();

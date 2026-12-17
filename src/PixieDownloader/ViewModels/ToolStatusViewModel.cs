@@ -17,6 +17,23 @@ public sealed class ToolStatusViewModel : ObservableObject
             {
                 OnPropertyChanged(nameof(GlyphColorKey));
                 OnPropertyChanged(nameof(Tooltip));
+                OnPropertyChanged(nameof(UpdateAvailable));
+            }
+        }
+    }
+
+    private UpdateInfo? _newRelease;
+    /// <summary>The release newer than the installed one, or null: up to date, never checked, or not one the app can compare.</summary>
+    public UpdateInfo? NewRelease
+    {
+        get => _newRelease;
+        set
+        {
+            if (SetProperty(ref _newRelease, value))
+            {
+                OnPropertyChanged(nameof(GlyphColorKey));
+                OnPropertyChanged(nameof(UpdateAvailable));
+                OnPropertyChanged(nameof(UpdateToolTip));
             }
         }
     }
@@ -52,7 +69,12 @@ public sealed class ToolStatusViewModel : ObservableObject
 
     public ToolStatusViewModel(string name) => Name = name;
 
-    public string GlyphColorKey => Installed ? "Brush.Success" : "Brush.Error";
+    /// <summary>Shows "Atualizar" next to the name; a missing tool shows "Instalar" instead.</summary>
+    public bool UpdateAvailable => Installed && NewRelease is not null;
+
+    public string GlyphColorKey => !Installed ? "Brush.Error" : UpdateAvailable ? "Brush.Warning" : "Brush.Success";
+
+    public string UpdateToolTip => NewRelease is { } r ? $"{Name} {r.CurrentVersion} → {r.LatestVersion} (com a fila parada)" : "";
 
     public string Tooltip => Installed
         ? $"{Name} {Version}".Trim()

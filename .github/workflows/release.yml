@@ -1,5 +1,5 @@
-# Release do PixieDownloader: `git tag v1.4.0 && git push origin v1.4.0` cria a GitHub Release com os dois .zip
-# e o .nupkg do SDK (plugins não: cada um tem release própria — release-plugin.yml, tag <id>-vX.Y.Z),
+# Release do PixieDownloader: `git tag v1.4.0 && git push origin v1.4.0` cria a GitHub Release com o instalador,
+# os dois .zip e o .nupkg do SDK (plugins não: cada um tem release própria — release-plugin.yml, tag <id>-vX.Y.Z),
 # e em seguida chama publish-nuget.yml (workflow reutilizável) pra
 # publicar o SDK no nuget.org por Trusted Publishing. É uma chamada, não um gatilho `release: published`,
 # porque release criada com o GITHUB_TOKEN não dispara outros workflows; e é o mesmo arquivo que se roda à
@@ -7,6 +7,7 @@
 # O trabalho todo está em scripts/release.ps1 (o mesmo que roda localmente); aqui só tem o runner, o SDK,
 # e o `gh release create`. O tag precisa bater com o <Version> do .csproj — o script recusa se não bater.
 # Dependências fixadas de propósito (sem "latest"): runner, actions por SHA, SDK exato, tools dentro do script.
+# O instalador usa o Inno Setup 6 que já vem na imagem windows-2025 (o script para se não achar).
 name: Release
 
 on:
@@ -37,7 +38,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $tag = '${{ github.ref_name }}'
-          $assets = @(Get-ChildItem bin/release/*.zip, bin/release/*.nupkg | ForEach-Object FullName) + @('bin/release/SHA256SUMS.txt')
+          $assets = @(Get-ChildItem bin/release/*-setup.exe, bin/release/*.zip, bin/release/*.nupkg | ForEach-Object FullName) + @('bin/release/SHA256SUMS.txt')
           gh release create $tag --verify-tag --title "PixieDownloader $($tag.TrimStart('v'))" --notes-file bin/release/RELEASE_NOTES.md --generate-notes @assets
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
