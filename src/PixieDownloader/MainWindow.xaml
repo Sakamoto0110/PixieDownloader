@@ -214,9 +214,9 @@
                                             <CheckBox Content="Extrair com áudio" Margin="0,8,0,0"
                                                       IsChecked="{Binding Settings.Video.IncludeAudio, Mode=TwoWay}"
                                                       ToolTip="Desmarcada: o MP4 vem sem áudio (mudo)"/>
-                                            <CheckBox Content="Extrair áudio separado em .mp3" Margin="0,8,0,0"
+                                            <CheckBox Content="Extrair áudio separado" Margin="0,8,0,0"
                                                       IsChecked="{Binding Settings.Video.ExtractAudioSeparate, Mode=TwoWay}"
-                                                      ToolTip="Gera também um arquivo .mp3 só com o áudio, ao lado do vídeo"/>
+                                                      ToolTip="Gera também um arquivo só com o áudio, ao lado do vídeo, no formato escolhido em Áudio (opções avançadas)"/>
                                             <DockPanel Margin="0,14,0,0">
                                                 <TextBlock DockPanel.Dock="Right" Style="{StaticResource Hint}" VerticalAlignment="Center"
                                                            Text="{Binding Settings.Video.Speed, StringFormat={}{0:0.##}x}"/>

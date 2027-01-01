@@ -54,13 +54,25 @@ public record AudioOptions(
     string Bitrate = "192k",          // 128k | 192k | 320k
     bool EmbedThumbnail = true,
     bool EmbedMetadata = true,
-    IReadOnlyList<string>? ExcludedMetadataFields = null);
+    IReadOnlyList<string>? ExcludedMetadataFields = null)
+{
+    /// <summary>
+    /// Keep the site's own audio track: it is copied into an audio file (<c>.opus</c>, <c>.m4a</c>…) instead of
+    /// being converted to MP3, so nothing is lost. <see cref="Bitrate"/> is then left out, and whatever has to be
+    /// encoded anyway (a speed change, a codec with no audio file of its own) uses <see cref="EncodeBitrate"/>.
+    /// </summary>
+    public bool KeepOriginal { get; init; }
+
+    /// <summary>The bitrate for audio that does get encoded, as yt-dlp and ffmpeg take it ("192K"): the chosen one, or the highest with <see cref="KeepOriginal"/>.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string EncodeBitrate => KeepOriginal ? "320K" : Bitrate.ToUpperInvariant().Trim();
+}
 
 /// <summary>
 /// Video-download options. When <see cref="DownloadVideo"/> is false the request is a plain
-/// audio (MP3) extraction. When true, the best video is downloaded to MP4:
+/// audio extraction (MP3, or the original track with <see cref="AudioOptions.KeepOriginal"/>). When true, the best video is downloaded to MP4:
 /// <see cref="IncludeAudio"/> controls whether the MP4 keeps its audio track,
-/// <see cref="ExtractAudioSeparate"/> additionally produces a standalone MP3,
+/// <see cref="ExtractAudioSeparate"/> additionally produces a standalone audio file (in the same format),
 /// <see cref="ExtractGif"/> converts the (trimmed) clip to an animated .gif instead of delivering
 /// the MP4 — <see cref="GifSpeed"/> (1.0 = normal) slows that clip down before conversion, separate
 /// from <see cref="Speed"/> which re-encodes a regular (non-GIF) video faster/slower.
@@ -79,8 +91,8 @@ public record VideoOptions(
 {
     /// <summary>
     /// True when the download needs our own post-download ffmpeg pass: a GIF conversion, a speed
-    /// change, or the "silent video + separate MP3" combo where the audio must be stripped from the
-    /// kept video. (Plain MP3 extraction and metadata embedding are yt-dlp's own job, not a pass.)
+    /// change, or the "silent video + separate audio" combo where the audio must be stripped from the
+    /// kept video. (Plain audio extraction and metadata embedding are yt-dlp's own job, not a pass.)
     /// </summary>
     [System.Text.Json.Serialization.JsonIgnore]
     public bool NeedsFfmpegPass
@@ -122,7 +134,7 @@ public record DownloadProgress(
     /// <summary>True when the stage has no measurable percentage yet (e.g. an ffmpeg pass without a duration hint).</summary>
     public bool IsIndeterminate { get; init; }
 
-    /// <summary>Optional sub-step label for the processing stage ("Gerando paleta do GIF", "Extraindo mp3 separado", ...).</summary>
+    /// <summary>Optional sub-step label for the processing stage ("Gerando paleta do GIF", "Extraindo áudio separado", ...).</summary>
     public string? Detail { get; init; }
 
     /// <summary>

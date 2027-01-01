@@ -92,7 +92,7 @@
                         <DockPanel>
                             <TextBlock DockPanel.Dock="Right" Text=".ext" Style="{StaticResource Hint}" FontFamily="{StaticResource Font.Mono}"
                                        VerticalAlignment="Center" Margin="8,0,2,0"
-                                       ToolTip="A extensão (.mp3, .mp4, .gif) entra sozinha no fim"/>
+                                       ToolTip="A extensão (.mp3, .opus, .mp4, .gif) entra sozinha no fim"/>
                             <!-- O desfazer da própria caixa fica desligado: o histórico é o do VM, que também vê os botões -->
                             <TextBox x:Name="CustomTemplateBox" VerticalContentAlignment="Center" FontFamily="{StaticResource Font.Mono}"
                                      IsUndoEnabled="False"
@@ -197,8 +197,16 @@
 
                 <!-- Left column -->
                 <StackPanel Grid.Column="0">
-                    <TextBlock Text="Bitrate MP3" Style="{StaticResource Label}"/>
-                    <ComboBox ItemsSource="{Binding BitrateOptions}" SelectedItem="{Binding Settings.Audio.Bitrate, Mode=TwoWay}"/>
+                    <TextBlock Text="Áudio" Style="{StaticResource Label}"/>
+                    <ComboBox ItemsSource="{Binding AudioQualityOptions}"
+                              SelectedItem="{Binding SelectedAudioQuality, Mode=TwoWay}"
+                              ToolTip="{Binding SelectedAudioQuality.ToolTip}">
+                        <ComboBox.ItemTemplate>
+                            <DataTemplate>
+                                <TextBlock Text="{Binding Label}" ToolTip="{Binding ToolTip}"/>
+                            </DataTemplate>
+                        </ComboBox.ItemTemplate>
+                    </ComboBox>
 
                     <CheckBox Content="Embutir capa (thumbnail)" Margin="0,12,0,0"
                               IsChecked="{Binding Settings.Audio.EmbedThumbnail, Mode=TwoWay}"/>

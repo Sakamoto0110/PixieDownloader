@@ -235,8 +235,30 @@ public sealed class MainViewModel : ObservableObject, IPluginAppBridge
 
     // ───────────────────────── Exposed settings & options ─────────────────────────
     public AppSettings Settings => _settings.Current;
-    public string[] BitrateOptions { get; } = ["128k", "192k", "320k"];
     public LogLevel[] LogLevelOptions { get; } = [LogLevel.Debug, LogLevel.Info, LogLevel.Warning, LogLevel.Error];
+
+    // "Áudio": an MP3 bitrate, or the site's own track untouched (null here). One list over two settings, Bitrate and
+    // KeepOriginal: "Original" leaves the bitrate as it was, so choosing MP3 again starts from a valid one.
+    public IReadOnlyList<OutputChoice<string?>> AudioQualityOptions { get; } =
+    [
+        new("MP3 128k", "128k", "O menor arquivo"),
+        new("MP3 192k", "192k", "Bom equilíbrio entre tamanho e qualidade"),
+        new("MP3 320k", "320k", "A menor perda possível em MP3"),
+        new("Original", null, "O áudio do site, copiado sem converter: perda zero.\nSai em .opus (YouTube) ou .m4a, e não em MP3."),
+    ];
+
+    public OutputChoice<string?>? SelectedAudioQuality
+    {
+        get => AudioQualityOptions.FirstOrDefault(o => o.Value == (Settings.Audio.KeepOriginal ? null : Settings.Audio.Bitrate));
+        set
+        {
+            if (value is null)
+                return;
+            if (value.Value is { } bitrate)
+                Settings.Audio.Bitrate = bitrate;
+            Settings.Audio.KeepOriginal = value.Value is null;
+        }
+    }
 
     // "Imitar navegador" (--impersonate): off, or the browser family the cookies came from. yt-dlp picks the newest
     // target of that family its curl_cffi has. A target written by hand in settings.json ("chrome-131") is listed as is.
@@ -322,7 +344,7 @@ public sealed class MainViewModel : ObservableObject, IPluginAppBridge
         new("Ano", "%(upload_date>%Y)s", "O ano de envio"),
         new("Hoje", "%(epoch>%Y-%m-%d)s", "A data do download"),
         new("Duração", "%(duration_string)s", "A duração do vídeo (1：02：03)"),
-        new("Resolução", "%(resolution)s", "1920x1080 no vídeo; no MP3 vira \"audio only\""),
+        new("Resolução", "%(resolution)s", "1920x1080 no vídeo; só no áudio vira \"audio only\""),
         new("Views", "%(view_count)s", "As visualizações na hora do download"),
         new("Site", "%(extractor)s", "De onde veio (youtube, soundcloud…)"),
         new("_", "_", "Separador \"_\""),
@@ -482,7 +504,7 @@ public sealed class MainViewModel : ObservableObject, IPluginAppBridge
 
     /// <summary>
     /// When true, downloads the actual video (MP4) and reveals the video options section; when false
-    /// the app extracts MP3 (its original behavior). Proxies the persisted <c>Settings.Video.DownloadVideo</c>.
+    /// the app extracts the audio (its original behavior). Proxies the persisted <c>Settings.Video.DownloadVideo</c>.
     /// </summary>
     public bool DownloadVideo
     {
@@ -494,7 +516,7 @@ public sealed class MainViewModel : ObservableObject, IPluginAppBridge
             Settings.Video.DownloadVideo = value;   // persisted (debounced) by SettingsService
             OnPropertyChanged();
             OnPropertyChanged(nameof(DownloadButtonLabel));
-            UpdateOutputPreview();                 // output extension flips between .mp3 and .mp4
+            UpdateOutputPreview();                 // output extension flips between the audio's and .mp4
         }
     }
 
@@ -510,7 +532,7 @@ public sealed class MainViewModel : ObservableObject, IPluginAppBridge
                 return $"Baixar selecionados ({SelectedCount})";
             if (!HasResult && RestoredJobCount > 0)
                 return ContinueLabel;
-            return DownloadVideo ? "Baixar vídeo" : "Baixar como MP3";
+            return DownloadVideo ? "Baixar vídeo" : Settings.Audio.KeepOriginal ? "Baixar áudio" : "Baixar como MP3";
         }
     }
 
@@ -1578,7 +1600,8 @@ public sealed class MainViewModel : ObservableObject, IPluginAppBridge
 
     private AudioOptions BuildAudioOptions()
         => new(Settings.Audio.Bitrate, Settings.Audio.EmbedThumbnail, Settings.Audio.EmbedMetadata,
-               Settings.Audio.EmbedMetadata ? Settings.Audio.ExcludedMetadataFields.ToArray() : null);
+               Settings.Audio.EmbedMetadata ? Settings.Audio.ExcludedMetadataFields.ToArray() : null)
+        { KeepOriginal = Settings.Audio.KeepOriginal };
 
     // No cookies here: cookies, User-Agent and impersonation live on the service (YtDlpService.Network, kept in
     // step with the settings by App.xaml.cs), so the analysis gets them too and a queued job uses what's set when it starts.
@@ -1924,7 +1947,7 @@ public sealed class MainViewModel : ObservableObject, IPluginAppBridge
                 job.EtaText = p.EtaText;
                 job.StatusText = p.Stage switch
                 {
-                    DownloadStage.Converting => "Convertendo MP3",
+                    DownloadStage.Converting => job.Request.Audio.KeepOriginal ? "Extraindo áudio" : "Convertendo MP3",
                     DownloadStage.EmbeddingMetadata => "Aplicando metadados",
                     _ => p.SpeedText is null
                         ? $"Baixando — {p.PercentDone:0}%"
@@ -2923,6 +2946,13 @@ public sealed class MainViewModel : ObservableObject, IPluginAppBridge
 
     private void OnAudioSettingsChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if (e.PropertyName is nameof(AudioSettings.Bitrate) or nameof(AudioSettings.KeepOriginal))
+            OnPropertyChanged(nameof(SelectedAudioQuality));
+        if (e.PropertyName == nameof(AudioSettings.KeepOriginal))
+        {
+            OnPropertyChanged(nameof(DownloadButtonLabel));
+            UpdateOutputPreview();   // the extension
+        }
         // "Embutir metadados (ID3)" in the advanced options is the same switch as the preview panel's master.
         if (e.PropertyName == nameof(AudioSettings.EmbedMetadata))
             SyncMetadataItemsFromSettings();
@@ -3119,7 +3149,8 @@ public sealed class MainViewModel : ObservableObject, IPluginAppBridge
             ["artist"] = video is null ? null : video.Metadata.GetValueOrDefault("artist"),
             ["duration_string"] = video?.Duration is { } d ? DurationString(d) : video is null ? "4:12" : null,
             ["epoch"] = DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture),
-            ["ext"] = ExtractGif ? "gif" : DownloadVideo ? "mp4" : "mp3",
+            // The original audio comes in whatever the site has: named like a missing field, not guessed.
+            ["ext"] = !DownloadVideo ? (Settings.Audio.KeepOriginal ? "‹original›" : "mp3") : ExtractGif ? "gif" : "mp4",
         };
         var rendered = OutputTemplate.Render(template, values, field => $"‹{FieldLabel(field)}›");
 
