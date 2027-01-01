@@ -159,8 +159,6 @@ public sealed class YtDlpService : IYtDlpService, IDisposable
         double lastPercent = 0;
         string? destPath = null;
         string? lastError = null;
-        // which Destination line is the final file
-        var primaryExt = request.Video.ExtractGif ? ".gif" : request.Video.DownloadVideo ? ".mp4" : ".mp3";
 
         void OnStdout(string line)
         {
@@ -169,7 +167,7 @@ public sealed class YtDlpService : IYtDlpService, IDisposable
                 stage = st.Value;
 
             var dest = YtDlpOutputParser.TryParseDestination(line);
-            if (dest is not null && (destPath is null || dest.EndsWith(primaryExt, StringComparison.OrdinalIgnoreCase)))
+            if (dest is not null && (destPath is null || IsFinalDestination(request, line, dest)))
                 destPath = dest;
 
             // Without our own ffmpeg pass the file is downloaded into the job folder (-P temp) and moved to
@@ -251,6 +249,18 @@ public sealed class YtDlpService : IYtDlpService, IDisposable
         }
     }
 
+    /// <summary>
+    /// yt-dlp prints a Destination line per file it writes; this says which one is the file the user gets. By its
+    /// extension — except for the original audio, whose extension is the site's: there it's what the extraction wrote.
+    /// </summary>
+    internal static bool IsFinalDestination(DownloadRequest request, string line, string destination)
+    {
+        if (!request.Video.DownloadVideo && request.Audio.KeepOriginal)
+            return line.Contains("[ExtractAudio]", StringComparison.Ordinal);
+        var extension = !request.Video.DownloadVideo ? ".mp3" : request.Video.ExtractGif ? ".gif" : ".mp4";
+        return destination.EndsWith(extension, StringComparison.OrdinalIgnoreCase);
+    }
+
     public bool KeepWorkDirsOnCancel { get; set; }
 
     /// <summary>A job folder can be resumed when it still holds a downloaded video (not one of our own intermediates).</summary>
@@ -277,14 +287,14 @@ public sealed class YtDlpService : IYtDlpService, IDisposable
 
     /// <summary>
     /// Before resuming a pass: drops whatever the interrupted pass was writing (our intermediates, a
-    /// partial .gif/.mp3) so only the downloaded source is left for <see cref="PostProcessAndDeliverAsync"/>.
+    /// partial .gif or audio file) so only the downloaded source is left for <see cref="PostProcessAndDeliverAsync"/>.
     /// </summary>
     private void CleanPartialOutputs(string dir)
     {
         foreach (var f in Directory.EnumerateFiles(dir, "*", SearchOption.AllDirectories).ToList())
         {
             var ext = Path.GetExtension(f).ToLowerInvariant();
-            if (IsIntermediate(f) || ext is ".gif" or ".mp3")
+            if (IsIntermediate(f) || ext == ".gif" || SeparateAudioExtensions.Contains(ext))
             {
                 try { File.Delete(f); }
                 catch (Exception ex) { Emit(LogLevel.Warning, "Core", $"Não consegui apagar o resíduo {Path.GetFileName(f)}: {ex.Message}"); }
@@ -316,21 +326,22 @@ public sealed class YtDlpService : IYtDlpService, IDisposable
 
     private static readonly string[] VideoExtensions = [".mp4", ".mkv", ".webm", ".mov"];
     // Files moved from the work folder to the output dir: the produced video — mp4 after a successful pass,
-    // or the original container if the pass failed / ffmpeg is missing — plus any separately-extracted mp3
+    // or the original container if the pass failed / ffmpeg is missing — plus any separately-extracted audio
     // or a converted .gif.
-    private static readonly string[] DeliverExtensions = [".mp4", ".mkv", ".webm", ".mov", ".mp3", ".gif"];
+    private static readonly string[] SeparateAudioExtensions = [".mp3", ".m4a", ".opus"];
+    private static readonly string[] DeliverExtensions = [.. VideoExtensions, .. SeparateAudioExtensions, ".gif"];
 
     /// <summary>
     /// Runs after a successful download into <paramref name="workDir"/>. Locates the produced video file(s)
-    /// on disk (robust against Unicode in titles — no log-path parsing), optionally extracts a separate MP3
+    /// on disk (robust against Unicode in titles — no log-path parsing), optionally extracts a separate audio file
     /// at normal speed, applies the speed change / audio strip via ffmpeg (always producing mp4), then moves
-    /// the final mp4/mp3 to the real output dir preserving the template's subfolders. Returns the main mp4.
+    /// the final mp4/audio to the real output dir preserving the template's subfolders. Returns the main mp4.
     /// </summary>
     private async Task<string?> PostProcessAndDeliverAsync(string workDir, DownloadRequest request, IProgress<DownloadProgress>? progress, string title, CancellationToken ct)
     {
         var ffmpeg = _binaries.ResolveFfmpegPath();
         var v = request.Video;
-        var bitrate = request.Audio.Bitrate.ToUpperInvariant().Trim();
+        var bitrate = request.Audio.EncodeBitrate;
         void OnErr(string l) => Emit(LogLevel.Debug, "ffmpeg", l, request.Url);
 
         // Progress for the pass: each ffmpeg step owns a slice of 0..100 and reports its own position
@@ -415,22 +426,33 @@ public sealed class YtDlpService : IYtDlpService, IDisposable
                 continue;
             }
 
-            // (a) Separate MP3 from the original (normal-speed) audio, before we re-encode the video.
-            var mp3Weight = v.ExtractAudioSeparate ? 30 : 0;
+            // (a) Separate audio file from the original (normal-speed) audio, before we re-encode the video.
+            var audioWeight = v.ExtractAudioSeparate ? 30 : 0;
             if (v.ExtractAudioSeparate)
             {
-                var mp3 = Path.ChangeExtension(src, ".mp3");
-                string[] mp3Args = ["-hide_banner", "-loglevel", "error", "-y", "-i", src, "-vn", "-c:a", "libmp3lame", "-b:a", bitrate, mp3];
-                Emit(LogLevel.Info, "Core", "Extraindo áudio separado (mp3)...", request.Url);
-                ReportStep("Extraindo mp3 separado", 0, mp3Weight);
-                await _runner.RunAsync(ffmpeg, WithProgress(mp3Args), ProgressFor(source), OnErr, workDir, ct).ConfigureAwait(false);
+                Emit(LogLevel.Info, "Core", "Extraindo áudio separado...", request.Url);
+                ReportStep("Extraindo áudio separado", 0, audioWeight);
+                var extracted = false;
+                foreach (var (audioFile, audioArgs) in SeparateAudioAttempts(src, request.Audio))
+                {
+                    var audioCode = await _runner.RunAsync(ffmpeg, WithProgress(audioArgs), ProgressFor(source), OnErr, workDir, ct).ConfigureAwait(false);
+                    extracted = audioCode == 0 && File.Exists(audioFile);
+                    if (extracted)
+                        break;
+                    // A container that refuses the codec leaves an empty file behind, which must not be delivered
+                    // (an .mp3 stays: the next attempt writes over it).
+                    if (Path.GetExtension(audioFile) != ".mp3")
+                        try { File.Delete(audioFile); } catch { /* ignore */ }
+                }
+                if (!extracted)
+                    Emit(LogLevel.Warning, "Core", "ffmpeg falhou ao extrair o áudio separado.", request.Url);
             }
 
             // (b) Speed change / audio strip — always outputs mp4 (also normalizes webm/mkv -> mp4).
             var outMp4 = Path.Combine(Path.GetDirectoryName(src)!, Path.GetFileNameWithoutExtension(src) + ".pixie.mp4");
             var passArgs = BuildSpeedPassArgs(src, outMp4, v.Speed, v.IncludeAudio, bitrate);
             Emit(LogLevel.Info, "Core", $"Processando vídeo (velocidade {Math.Clamp(v.Speed, 0.1, 8.0):0.##}x)...", request.Url);
-            ReportStep(SpeedChanged(v.Speed) ? $"Re-encodando a {Math.Clamp(v.Speed, 0.1, 8.0):0.##}x" : "Removendo áudio do vídeo", mp3Weight, 100 - mp3Weight);
+            ReportStep(SpeedChanged(v.Speed) ? $"Re-encodando a {Math.Clamp(v.Speed, 0.1, 8.0):0.##}x" : "Removendo áudio do vídeo", audioWeight, 100 - audioWeight);
             var code = await _runner.RunAsync(ffmpeg, WithProgress(passArgs), ProgressFor(Scaled(v.Speed)), OnErr, workDir, ct).ConfigureAwait(false);
 
             if (code == 0 && File.Exists(outMp4))
@@ -458,7 +480,7 @@ public sealed class YtDlpService : IYtDlpService, IDisposable
             try { if (File.Exists(dest)) File.Delete(dest); } catch { /* ignore */ }
             File.Move(file, dest);
             // The "main" delivered file is the gif (if any), else the video (prefer mp4 over a
-            // fallback container); mp3 is secondary.
+            // fallback container); the separate audio is secondary.
             var ext = Path.GetExtension(dest).ToLowerInvariant();
             if (ext == ".gif" || (VideoExtensions.Contains(ext) && (mainPath is null || ext == ".mp4")))
                 mainPath = dest;
@@ -594,7 +616,6 @@ public sealed class YtDlpService : IYtDlpService, IDisposable
 
     private List<string> BuildDownloadArgs(DownloadRequest r, string tempDir, string? workDir = null)
     {
-        var bitrate = r.Audio.Bitrate.ToUpperInvariant().Trim(); // "192k" -> "192K"
         // With stdout on a pipe yt-dlp writes in the console code page and silently drops what it can't
         // encode — the "｜" and "⧸" it puts in file names for one. --encoding makes it write UTF-8, which is
         // what the runner decodes, so the paths in its output (and in DownloadResult) are the real ones.
@@ -605,7 +626,7 @@ public sealed class YtDlpService : IYtDlpService, IDisposable
 
         if (r.Video.DownloadVideo)
         {
-            // We must download an audio stream if the video keeps it OR if we extract a separate MP3.
+            // We must download an audio stream if the video keeps it OR if we extract a separate audio file.
             var downloadAudio = r.Video.IncludeAudio || r.Video.ExtractAudioSeparate;
 
             // Prefer mp4-native (H.264/AAC) streams so the output plays everywhere without a re-encode.
@@ -614,14 +635,12 @@ public sealed class YtDlpService : IYtDlpService, IDisposable
                 : "bv[ext=mp4]/bv/b");
             args.Add("--merge-output-format"); args.Add("mp4");
 
-            // Speed changes and the "silent video + separate MP3" combo are applied by our own ffmpeg
+            // Speed changes and the "silent video + separate audio" combo are applied by our own ffmpeg
             // pass after the download — yt-dlp's recode silently no-ops on an already-mp4 file, so its
-            // filters never run. yt-dlp only extracts the separate MP3 itself when no post-pass is needed.
+            // filters never run. yt-dlp only extracts the separate audio itself when no post-pass is needed.
             if (!VideoNeedsFfmpegPass(r.Video) && r.Video.ExtractAudioSeparate)
             {
-                args.Add("-x");
-                args.Add("--audio-format"); args.Add("mp3");
-                args.Add("--audio-quality"); args.Add(bitrate);
+                args.AddRange(ExtractAudioArgs(r.Audio));
                 args.Add("-k");   // keep the video file too
             }
 
@@ -638,10 +657,7 @@ public sealed class YtDlpService : IYtDlpService, IDisposable
         }
         else
         {
-            // Audio-only: extract to MP3 (the app's original behavior).
-            args.Add("-x");
-            args.Add("--audio-format"); args.Add("mp3");
-            args.Add("--audio-quality"); args.Add(bitrate);
+            args.AddRange(ExtractAudioArgs(r.Audio));
             args.Add("-f"); args.Add("bestaudio/best");
         }
 
@@ -707,6 +723,33 @@ public sealed class YtDlpService : IYtDlpService, IDisposable
     }
 
     /// <summary>
+    /// yt-dlp's audio extraction: to MP3 at the chosen bitrate, or the site's own track. "best" copies the stream into
+    /// the file its codec has (opus → .opus, aac → .m4a, vorbis → .ogg…); only a codec with none of its own becomes an
+    /// MP3, and the quality is there for that case — a copy ignores it.
+    /// </summary>
+    internal static string[] ExtractAudioArgs(AudioOptions audio)
+        => ["-x", "--audio-format", audio.KeepOriginal ? "best" : "mp3", "--audio-quality", audio.EncodeBitrate];
+
+    /// <summary>
+    /// The separate audio file of a video that goes through our ffmpeg pass: the commands to try, in order, each with
+    /// the file it writes. The original track is copied into .m4a, .opus or .mp3 — ffmpeg refuses a container that
+    /// can't hold the codec, which is how the right one is found without probing — and anything else is encoded to MP3.
+    /// </summary>
+    internal static IReadOnlyList<(string File, string[] Args)> SeparateAudioAttempts(string source, AudioOptions audio)
+    {
+        (string, string[]) Attempt(string extension, params string[] codec)
+        {
+            var file = Path.ChangeExtension(source, extension);
+            return (file, ["-hide_banner", "-loglevel", "error", "-y", "-i", source, "-vn", .. codec, file]);
+        }
+
+        var encoded = Attempt(".mp3", "-c:a", "libmp3lame", "-b:a", audio.EncodeBitrate);
+        return audio.KeepOriginal
+            ? [Attempt(".m4a", "-c:a", "copy"), Attempt(".opus", "-c:a", "copy"), Attempt(".mp3", "-c:a", "copy"), encoded]
+            : [encoded];
+    }
+
+    /// <summary>
     /// yt-dlp writes its whole cookie jar back into the <c>--cookies</c> file when it exits. With several runs at once
     /// (the queue's parallel downloads, an analysis, a plugin's) each would overwrite the file with what it read at its
     /// start, and a cookie written in between — the fresh <c>cf_clearance</c> a plugin just collected — would be lost
@@ -739,7 +782,7 @@ public sealed class YtDlpService : IYtDlpService, IDisposable
         => string.IsNullOrWhiteSpace(advanced.CookiesFile) ? network : network with { CookiesFile = advanced.CookiesFile };
 
     /// <summary>True when the video download needs a post-download ffmpeg pass: a GIF conversion,
-    /// a speed change, or the "silent video + separate MP3" combo where the audio must be stripped
+    /// a speed change, or the "silent video + separate audio" combo where the audio must be stripped
     /// from the kept video.</summary>
     internal static bool VideoNeedsFfmpegPass(VideoOptions v) => v.NeedsFfmpegPass;
 

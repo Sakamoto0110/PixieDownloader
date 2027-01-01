@@ -189,6 +189,10 @@ public sealed class AudioSettings : ObservableObject
     private string _bitrate = "192k";   // 128k | 192k | 320k
     public string Bitrate { get => _bitrate; set => SetProperty(ref _bitrate, value); }
 
+    private bool _keepOriginal;         // true = copia o áudio do site (.opus/.m4a) em vez de converter pra MP3
+    /// <summary>See <see cref="AudioOptions.KeepOriginal"/>. Apart from <see cref="Bitrate"/>, so a build that doesn't know it still finds a bitrate it can use.</summary>
+    public bool KeepOriginal { get => _keepOriginal; set => SetProperty(ref _keepOriginal, value); }
+
     private bool _embedThumbnail = true;
     public bool EmbedThumbnail { get => _embedThumbnail; set => SetProperty(ref _embedThumbnail, value); }
 
@@ -210,7 +214,7 @@ public sealed class VideoSettings : ObservableObject
     private bool _includeAudio = true;      // true = o MP4 tem áudio; false = MP4 mudo
     public bool IncludeAudio { get => _includeAudio; set => SetProperty(ref _includeAudio, value); }
 
-    private bool _extractAudioSeparate;     // true = também gera um MP3 só de áudio
+    private bool _extractAudioSeparate;     // true = também gera um arquivo só de áudio
     public bool ExtractAudioSeparate { get => _extractAudioSeparate; set => SetProperty(ref _extractAudioSeparate, value); }
 
     private double _speed = 1.0;            // 0.1x .. 8x; aplicado ao vídeo via ffmpeg (setpts + atempo)
