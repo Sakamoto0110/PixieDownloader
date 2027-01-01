@@ -16,6 +16,17 @@ Os plugins oficiais têm versão e release próprias, separadas das do app: a ta
 - **Library 1.0.0** — 2026-09-15 — módulo 2 do roadmap: a aba **Biblioteca** cataloga o que já está em disco. Pastas nomeadas apontam pra pastas reais (Adicionar pasta, renomear, remover — nenhum arquivo é tocado) e tudo abaixo delas entra num índice com título, artista, álbum, duração, bitrate e o número de capítulos ID3 — um mix com a tracklist gravada mostra "24 faixas". Busca sem acento por título/artista/álbum/arquivo/pasta, filtro por tipo (áudio, vídeo, outros), ordem (recentes, título, artista, duração, tamanho, pasta), rodapé com contagem, duração e tamanho do que está na tela. Duplo clique ou **Abrir** abre no programa que você escolher em Opções (VLC é a recomendação) ou no padrão do Windows; **Pasta** mostra o arquivo no Explorer. Só áudio e vídeo entram por padrão; "Outras extensões" em Opções acrescenta o que quiser (gif, por exemplo) e a extensão aparece em cada linha. **O que o app baixa entra sozinho**: ao terminar um download, a pasta de saída vira uma pasta do catálogo se nenhuma a contém (dá pra desligar em Opções) e o arquivo aparece na hora. Abrir a aba confere as pastas e sincroniza só o que mudou — as tags são lidas uma vez e relidas só quando o arquivo muda; **Sincronizar** faz a varredura completa. Disco desligado não apaga nada: a pasta fica marcada como não encontrada e o que já estava no catálogo continua listado. Tudo em `data\library\` (`manifest.json` legível, `index.json`).
 - **TrackTracer 1.0.0** — 2026-09-15 — a primeira release própria; o mesmo plugin que saiu junto com o app 1.7.0.
 
+## [1.12.0] — 2026-12-31
+
+### Adicionado
+- **Áudio Original**: o áudio do site copiado como está, sem converter pra MP3, com perda zero. Fica em Opções avançadas › **Áudio** (o antigo "Bitrate MP3"), junto de MP3 128k, 192k e 320k. O arquivo sai em `.opus` no YouTube e, em geral, em `.m4a` nos outros sites, com capa e metadados. O padrão continua sendo MP3. O plugin TrackTracer ainda grava a tracklist só em MP3.
+
+### Alterado
+- "Extrair áudio separado", nas opções de vídeo, segue o formato escolhido em **Áudio**.
+
+### Corrigido
+- Com "Extrair GIF" ligado e "Baixar vídeo" desligado, a prévia mostrava `.gif` no lugar do MP3, e os plugins recebiam o caminho errado do arquivo baixado.
+
 ## [1.11.0] — 2026-12-17
 
 ### Adicionado
